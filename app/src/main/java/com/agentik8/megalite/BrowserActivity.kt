@@ -496,19 +496,15 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 9, 7, "Вид: список / сетка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 10, 8, "История передач").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 11, 9, "Выбрать все").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 12, 10, "Переместить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 16, 13, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 17, 14, "Действия с выбранным").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 6, 15, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
-        val sortNames = arrayOf("Имя", "Имя", "Размер", "Дата", "Тип")
-        val sortLabel = sortNames.getOrElse(sortMode.coerceIn(0, 4)) { "Имя" }
+        val sortNames = arrayOf("Имя", "Размер", "Дата", "Тип")
+        val sortLabel = sortNames.getOrElse(sortMode.coerceIn(0, 3)) { "Имя" }
         menu.findItem(8)?.title = "Сортировка: $sortLabel ${if (sortDescending) "↓" else "↑"}"
         menu.findItem(9)?.title = if (gridMode) "Вид: список" else "Вид: сетка"
         menu.findItem(16)?.title = when (typeFilter) {
@@ -519,17 +515,7 @@ class BrowserActivity : BaseActivity() {
             5 -> "Фильтр: документы"
             else -> "Фильтр по типу"
         }
-        val hasSelection = selected.isNotEmpty()
-        menu.findItem(11)?.title = if (hasSelection) "Снять выделение" else "Выбрать все"
-        menu.findItem(11)?.isVisible = true
-        menu.findItem(12)?.isVisible = hasSelection
-        menu.findItem(13)?.isVisible = hasSelection
-        menu.findItem(14)?.isVisible = hasSelection
-        val singleNode = selected.singleOrNull()?.let { Repo.node(it) }
-        menu.findItem(17)?.apply {
-            isVisible = singleNode != null && singleNode.type != 2 && singleNode.type != 4
-            if (singleNode != null) title = "Действия: ${singleNode.name}"
-        }
+        menu.findItem(11)?.isVisible = selected.isEmpty()
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -542,14 +528,8 @@ class BrowserActivity : BaseActivity() {
             8 -> chooseSort()
             9 -> { gridMode = !gridMode; list.visibility = if (gridMode) View.GONE else View.VISIBLE; grid.visibility = if (gridMode) View.VISIBLE else View.GONE }
             10 -> showTransfers()
-            11 -> { if (selected.isEmpty()) selected.addAll(items.map { it.handle }) else selected.clear(); applyFilter(); invalidateOptionsMenu() }
-            12 -> moveOrCopySelected(false)
-            13 -> moveOrCopySelected(true)
-            14 -> deleteSelected()
+            11 -> { selected.addAll(items.map { it.handle }); applyFilter(); invalidateOptionsMenu() }
             16 -> chooseTypeFilter()
-            17 -> selected.singleOrNull()?.let { handle ->
-                Repo.node(handle)?.let { node -> actionsFor(node) }
-            }
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()
@@ -577,8 +557,8 @@ class BrowserActivity : BaseActivity() {
     private fun chooseSort() {
         val labels = arrayOf("По имени", "По размеру", "По дате изменения", "По типу")
         AlertDialog.Builder(this).setTitle("Сортировка")
-            .setSingleChoiceItems(labels, (sortMode - 1).coerceIn(0, 3)) { d, which ->
-                sortMode = which + 1
+            .setSingleChoiceItems(labels, sortMode.coerceIn(0, 3)) { d, which ->
+                sortMode = which
                 d.dismiss()
                 applyFilter()
                 invalidateOptionsMenu()
@@ -702,16 +682,8 @@ class BrowserActivity : BaseActivity() {
             labels.add("Получить ссылку")
             acts.add { shareLink(n) }
         }
-        labels.add("Переместить")
-        acts.add { chooseDestination(listOf(n), false, current()) }
-        labels.add("Копировать")
-        acts.add { chooseDestination(listOf(n), true, current()) }
         labels.add("Сведения")
         acts.add { showDetails(n) }
-        labels.add("Переименовать")
-        acts.add { rename(n) }
-        labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
-        acts.add { delete(n) }
         AlertDialog.Builder(this)
             .setTitle(n.name)
             .setItems(labels.toTypedArray()) { _, i -> acts[i]() }

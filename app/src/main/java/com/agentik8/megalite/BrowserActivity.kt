@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -49,6 +50,7 @@ class BrowserActivity : BaseActivity() {
     private lateinit var empty: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var breadcrumb: LinearLayout
     private lateinit var storageLabel: TextView
     private lateinit var storageProgress: ProgressBar
 
@@ -137,8 +139,18 @@ class BrowserActivity : BaseActivity() {
         frame.addView(uploadButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(20), dp(20))
         })
+        breadcrumb = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        val breadcrumbScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(breadcrumb, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(breadcrumbScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(storageLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(storageProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -204,7 +216,46 @@ class BrowserActivity : BaseActivity() {
         val cur = current() ?: return
         folderItems = Repo.children(cur)
         title = cur.name
+        renderBreadcrumb()
         applyFilter()
+    }
+
+    /** Постоянная цепочка пути: переход к любому родителю одним нажатием. */
+    private fun renderBreadcrumb() {
+        breadcrumb.removeAllViews()
+        val path = stack.mapIndexedNotNull { index, handle -> Repo.node(handle)?.let { index to it } }
+        path.forEachIndexed { position, entry ->
+            val (stackIndex, folder) = entry
+            if (position > 0) {
+                breadcrumb.addView(TextView(this).apply {
+                    text = "›"
+                    textSize = 18f
+                    setTextColor(Color.GRAY)
+                    setPadding(dp(5), 0, dp(5), 0)
+                })
+            }
+            val label = when {
+                position == 0 -> "Мой диск"
+                stackIndex == path.lastIndex && folder.name.isBlank() -> "Папка"
+                else -> folder.name
+            }
+            val crumb = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(if (stackIndex == stack.lastIndex) Color.WHITE else Color.LTGRAY)
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    while (stack.size > stackIndex + 1) stack.removeAt(stack.lastIndex)
+                    selected.clear()
+                    searchQuery = ""
+                    show()
+                    invalidateOptionsMenu()
+                }
+            }
+            breadcrumb.addView(crumb)
+        }
     }
 
     /** Фильтрует текущую папку локально: поиск не отправляет имена файлов в сеть. */
@@ -225,7 +276,14 @@ class BrowserActivity : BaseActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (stack.size > 1) {
+        if (selected.isNotEmpty()) {
+            selected.clear()
+            applyFilter()
+            invalidateOptionsMenu()
+        } else if (searchQuery.isNotEmpty()) {
+            searchQuery = ""
+            applyFilter()
+        } else if (stack.size > 1) {
             stack.removeAt(stack.size - 1)
             show()
         } else {
@@ -247,7 +305,10 @@ class BrowserActivity : BaseActivity() {
     private fun onItem(n: Node) {
         if (n.isFolder) {
             stack.add(n.handle)
+            selected.clear()
+            searchQuery = ""
             show()
+            invalidateOptionsMenu()
         } else {
             startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle).putExtra("token", Repo.intentToken))
         }

@@ -296,12 +296,10 @@ class BrowserActivity : BaseActivity() {
         reload()
     }
 
-    /** Загружает миниатюры только для небольших медиафайлов; загрузка и расшифровка идут в фоне. */
+    /** Загружает только небольшие MEGA file attributes; оригинал фото/видео не запрашивается. */
     private fun bindThumbnail(node: Node, view: ImageView) {
-        val supported = !node.isFolder && (
-            (kindOf(node.name) == Kind.IMAGE && node.size in 1..(20L * 1024 * 1024)) ||
-            (kindOf(node.name) == Kind.VIDEO && node.size in 1..(12L * 1024 * 1024))
-        )
+        val media = !node.isFolder && (kindOf(node.name) == Kind.IMAGE || kindOf(node.name) == Kind.VIDEO)
+        val supported = media && Repo.api.hasThumbnail(node)
         view.tag = node.handle
         view.setImageDrawable(null)
         view.visibility = if (supported) View.VISIBLE else View.INVISIBLE
@@ -314,11 +312,11 @@ class BrowserActivity : BaseActivity() {
         thumbnailJobs[node.handle] = scope.launch {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    val source = Repo.api.sourceForNode(node)
                     val temp = File(cacheDir, "thumb_${node.handle}")
                     try {
-                        Repo.api.downloadToFile(source, temp, { _, _ -> }, { ensureActive() })
-                        createMediaThumbnail(temp, kindOf(node.name))
+                        if (Repo.api.downloadThumbnail(node, temp) { ensureActive() }) {
+                            BitmapFactory.decodeFile(temp.absolutePath)
+                        } else null
                     } finally {
                         temp.delete()
                     }
@@ -328,43 +326,9 @@ class BrowserActivity : BaseActivity() {
                     adapter.notifyDataSetChanged()
                 }
             } catch (_: Exception) {
-                // Недоступная миниатюра не должна мешать просмотру списка.
+                // Нет миниатюры или ошибка сети — карточка остаётся с обычной иконкой.
             } finally {
                 thumbnailJobs.remove(node.handle)
-            }
-        }
-    }
-
-    private fun createMediaThumbnail(file: File, kind: Kind): android.graphics.Bitmap? {
-        return if (kind == Kind.IMAGE) {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 360) sample *= 2
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-            val rotation = try {
-                when (ExifInterface(file.absolutePath).getAttributeInt(
-                    androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
-                    androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
-                )) {
-                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
-                }
-            } catch (_: Exception) { 0f }
-            if (rotation == 0f) bitmap else android.graphics.Bitmap.createBitmap(
-                bitmap, 0, 0, bitmap.width, bitmap.height,
-                android.graphics.Matrix().apply { postRotate(rotation) }, true
-            ).also { if (it !== bitmap) bitmap.recycle() }
-        } else {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(file.absolutePath)
-                retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } finally {
-                retriever.release()
             }
         }
     }

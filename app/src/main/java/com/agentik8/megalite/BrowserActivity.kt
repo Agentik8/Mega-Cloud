@@ -126,8 +126,15 @@ class BrowserActivity : BaseActivity() {
             setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
         }
         empty = TextView(this).apply {
-            text = "Здесь пусто"
+            text = "Папка пуста\\nНажмите +, чтобы загрузить файлы"
             gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(18).toFloat()
+            }
             visibility = View.GONE
         }
         spinner = ProgressBar(this)
@@ -160,6 +167,7 @@ class BrowserActivity : BaseActivity() {
         val uploadButton = TextView(this).apply {
             text = "+"
             textSize = 32f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             contentDescription = "Загрузить файлы"
@@ -320,8 +328,8 @@ class BrowserActivity : BaseActivity() {
             4 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { extOf(it.name) }, { it.name.lowercase() }))
             else -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
         }
-        items = if (sortDescending && sortMode != 0) {
-            sorted.filter { it.isFolder } + sorted.filterNot { it.isFolder }.asReversed()
+        items = if (sortDescending) {
+            sorted.filter { it.isFolder }.asReversed() + sorted.filterNot { it.isFolder }.asReversed()
         } else sorted
         adapter.notifyDataSetChanged()
         title = if (selected.isEmpty()) (current()?.name ?: "MEGA Lite") else "Выбрано: ${selected.size}"
@@ -416,6 +424,18 @@ class BrowserActivity : BaseActivity() {
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
+        val sortNames = arrayOf("Имя", "Имя", "Размер", "Дата", "Тип")
+        val sortLabel = sortNames.getOrElse(sortMode.coerceIn(0, 4)) { "Имя" }
+        menu.findItem(8)?.title = "Сортировка: $sortLabel ${if (sortDescending) "↓" else "↑"}"
+        menu.findItem(9)?.title = if (gridMode) "Вид: список" else "Вид: сетка"
+        menu.findItem(16)?.title = when (typeFilter) {
+            1 -> "Фильтр: папки"
+            2 -> "Фильтр: изображения"
+            3 -> "Фильтр: видео"
+            4 -> "Фильтр: аудио"
+            5 -> "Фильтр: документы"
+            else -> "Фильтр по типу"
+        }
         val hasSelection = selected.isNotEmpty()
         menu.findItem(11)?.title = if (hasSelection) "Снять выделение" else "Выбрать все"
         menu.findItem(11)?.isVisible = true
@@ -455,7 +475,12 @@ class BrowserActivity : BaseActivity() {
                 typeFilter = which
                 dialog.dismiss()
                 applyFilter()
-            }.setNegativeButton("Отмена", null).showSecure()
+            }.setNegativeButton("Сбросить") { dialog, _ ->
+                typeFilter = 0
+                dialog.dismiss()
+                applyFilter()
+                invalidateOptionsMenu()
+            }.showSecure()
     }
 
     private fun chooseSort() {
@@ -465,10 +490,12 @@ class BrowserActivity : BaseActivity() {
                 sortMode = which + 1
                 d.dismiss()
                 applyFilter()
+                invalidateOptionsMenu()
             }
             .setNeutralButton(if (sortDescending) "По убыванию ↓" else "По возрастанию ↑") { _, _ ->
                 sortDescending = !sortDescending
                 applyFilter()
+                invalidateOptionsMenu()
                 chooseSort()
             }
             .setNegativeButton("Готово", null).showSecure()

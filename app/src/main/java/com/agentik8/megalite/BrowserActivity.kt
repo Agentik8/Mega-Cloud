@@ -55,6 +55,8 @@ class BrowserActivity : BaseActivity() {
     private lateinit var breadcrumb: LinearLayout
     private lateinit var storageLabel: TextView
     private lateinit var storageProgress: ProgressBar
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var uploadButton: TextView
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
@@ -174,7 +176,7 @@ class BrowserActivity : BaseActivity() {
         frame.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        val uploadButton = TextView(this).apply {
+        uploadButton = TextView(this).apply {
             text = "+"
             textSize = 32f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -191,6 +193,42 @@ class BrowserActivity : BaseActivity() {
         frame.addView(uploadButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(20), dp(20))
         })
+
+        selectionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(48, 48, 54))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(90, 90, 98))
+            }
+            visibility = View.GONE
+            elevation = dp(10).toFloat()
+            addView(selectionAction("Переместить") { moveOrCopySelected(false) })
+            addView(selectionAction("Копировать") { moveOrCopySelected(true) })
+            addView(selectionAction("Переименовать") {
+                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { rename(it) } }
+            })
+            addView(selectionAction("В корзину") { deleteSelected() })
+            addView(selectionAction("Ещё") {
+                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { actionsFor(it) } }
+            })
+            addView(selectionAction("Снять") {
+                selected.clear()
+                applyFilter()
+                invalidateOptionsMenu()
+            })
+        }
+        val selectionScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = false
+            addView(selectionBar, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        frame.addView(selectionScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(dp(10), 0, dp(10), dp(16))
+        })
+
         breadcrumb = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -345,6 +383,40 @@ class BrowserActivity : BaseActivity() {
         title = if (selected.isEmpty()) (current()?.name ?: "MEGA Lite") else "Выбрано: ${selected.size}"
         empty.text = if (folderItems.isEmpty()) "Папка пуста\nНажмите +, чтобы загрузить файлы" else "Ничего не найдено\nИзмените запрос поиска"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        updateSelectionActions()
+    }
+
+    private fun selectionAction(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(66, 66, 74))
+                cornerRadius = dp(13).toFloat()
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { action() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            }
+        }
+
+    private fun updateSelectionActions() {
+        val active = selected.isNotEmpty()
+        selectionBar.visibility = if (active) View.VISIBLE else View.GONE
+        uploadButton.visibility = if (active) View.GONE else View.VISIBLE
+        val single = selected.size == 1
+        selectionBar.getChildAt(2)?.visibility = if (single) View.VISIBLE else View.GONE
+        selectionBar.getChildAt(4)?.visibility = if (single) View.VISIBLE else View.GONE
+        selectionBar.contentDescription = if (single) {
+            "Действия для ${Repo.node(selected.first())?.name.orEmpty()}"
+        } else {
+            "Действия для ${selected.size} элементов"
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -704,7 +776,11 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun rename(n: Node) {
-        ask("Переименовать", n.name) { name -> mutate { Repo.api.rename(Repo.session!!, n, name) } }
+        ask("Переименовать", n.name) { name ->
+            selected.clear()
+            invalidateOptionsMenu()
+            mutate { Repo.api.rename(Repo.session!!, n, name) }
+        }
     }
 
     private fun delete(n: Node) {

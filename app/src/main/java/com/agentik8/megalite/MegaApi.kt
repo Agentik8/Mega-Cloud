@@ -243,7 +243,7 @@ class MegaApi {
     // ---------- Миниатюры MEGA (file attributes) ----------
 
     fun hasThumbnail(n: Node): Boolean =
-        !n.isFolder && Regex("(?:^|/)${Regex.escape(n.handle)}:0\\\\*([^/]+)").containsMatchIn(n.fileAttributes)
+        !n.isFolder && Regex("""(?:^|/)${Regex.escape(n.handle)}:0\*([^/]+)""").containsMatchIn(n.fileAttributes)
 
     /**
      * Скачивает только атрибут миниатюры MEGA (fatype 0), а не содержимое оригинального файла.

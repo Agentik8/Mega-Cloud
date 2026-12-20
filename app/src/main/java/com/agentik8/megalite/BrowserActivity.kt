@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -76,6 +77,8 @@ class BrowserActivity : BaseActivity() {
             return
         }
         list = ListView(this)
+        list.setPadding(0, 0, 0, dp(80))
+        list.clipToPadding = false
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ -> onItem(items[pos]) }
         list.setOnItemLongClickListener { _, _, pos, _ ->
@@ -102,6 +105,22 @@ class BrowserActivity : BaseActivity() {
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val uploadButton = TextView(this).apply {
+            text = "+"
+            textSize = 32f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            contentDescription = "Загрузить файлы"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.rgb(220, 40, 48))
+            }
+            elevation = dp(6).toFloat()
+            setOnClickListener { pickFiles() }
+        }
+        frame.addView(uploadButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, dp(20), dp(20))
+        })
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(storageLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -225,8 +244,10 @@ class BrowserActivity : BaseActivity() {
         }
         searchItem.actionView = searchView
         searchItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
-        menu.add(0, 1, 1, "Загрузить файл").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-        menu.add(0, 2, 1, "Новая папка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 2, 1, "+").apply {
+            contentDescription = "Создать папку"
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        }
         menu.add(0, 3, 2, "Открыть ссылку MEGA").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 5, 4, "Блокировка приложения").apply {
             isCheckable = true
@@ -244,7 +265,6 @@ class BrowserActivity : BaseActivity() {
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             7 -> return true
-            1 -> pickFiles()
             2 -> newFolder()
             3 -> openLink()
             5 -> toggleLock()

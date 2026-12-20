@@ -84,7 +84,19 @@ class BrowserActivity : BaseActivity() {
                 setStroke(dp(1), if (selected.contains(n.handle)) Color.rgb(220, 65, 72) else Color.rgb(65, 65, 70))
             }
             (v.layoutParams as? android.widget.AbsListView.LayoutParams)?.let { }
-            v.isFocusable = true
+            // Обрабатываем нажатия на самой карточке: так ListView/GridView
+            // не теряют события из-за фокусируемых дочерних представлений.
+            v.isFocusable = false
+            v.isClickable = true
+            titleView.isFocusable = false
+            titleView.isClickable = false
+            metaView.isFocusable = false
+            metaView.isClickable = false
+            v.setOnClickListener { handleItemTap(n) }
+            v.setOnLongClickListener {
+                toggleSelected(n)
+                true
+            }
             titleView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
             titleView.textSize = if (inGrid) 14f else 16f
             titleView.maxLines = if (inGrid) 3 else 2
@@ -109,8 +121,7 @@ class BrowserActivity : BaseActivity() {
         list.dividerHeight = dp(8)
         list.selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
-        list.setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
+        // Нажатия обрабатываются непосредственно карточками в адаптере.
         grid = GridView(this).apply {
             numColumns = GridView.AUTO_FIT
             columnWidth = dp(112)
@@ -122,8 +133,7 @@ class BrowserActivity : BaseActivity() {
             selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             adapter = this@BrowserActivity.adapter
             visibility = View.GONE
-            setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
-            setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
+            // Нажатия обрабатываются непосредственно карточками в адаптере.
         }
         empty = TextView(this).apply {
             text = "Папка пуста\\nНажмите +, чтобы загрузить файлы"

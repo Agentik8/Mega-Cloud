@@ -25,6 +25,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.PopupMenu
 import android.widget.SearchView
 import android.widget.TextView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -58,7 +59,6 @@ class BrowserActivity : BaseActivity() {
     private lateinit var breadcrumb: LinearLayout
     private lateinit var storageLabel: TextView
     private lateinit var storageProgress: ProgressBar
-    private lateinit var selectionBar: LinearLayout
     private lateinit var uploadButton: TextView
     private val thumbnailCache = object : LruCache<String, android.graphics.Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
@@ -128,9 +128,10 @@ class BrowserActivity : BaseActivity() {
             titleView.isClickable = false
             metaView.isFocusable = false
             metaView.isClickable = false
-            v.setOnClickListener { handleItemTap(n) }
+            v.setOnClickListener { handleItemTap(n, v) }
             v.setOnLongClickListener {
                 toggleSelected(n)
+                showSelectionPopup(v)
                 true
             }
             titleView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
@@ -227,38 +228,6 @@ class BrowserActivity : BaseActivity() {
         }
         frame.addView(uploadButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(20), dp(20))
-        })
-
-        selectionBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(48, 48, 54))
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.rgb(90, 90, 98))
-            }
-            visibility = View.GONE
-            elevation = dp(10).toFloat()
-            addView(selectionAction("Действия") {
-                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { actionsFor(it) } }
-            })
-            addView(selectionAction("Переместить") { moveOrCopySelected(false) })
-            addView(selectionAction("Копировать") { moveOrCopySelected(true) })
-            addView(selectionAction("В корзину") { deleteSelected() })
-            addView(selectionAction("Снять выбор") {
-                selected.clear()
-                applyFilter()
-                invalidateOptionsMenu()
-            })
-        }
-        val selectionScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = false
-            addView(selectionBar, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        frame.addView(selectionScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            setMargins(dp(10), 0, dp(10), dp(16))
         })
 
         breadcrumb = LinearLayout(this).apply {
@@ -464,40 +433,8 @@ class BrowserActivity : BaseActivity() {
         updateSelectionActions()
     }
 
-    private fun selectionAction(label: String, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = label
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(66, 66, 74))
-                cornerRadius = dp(13).toFloat()
-            }
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { action() }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(6)
-            }
-        }
-
     private fun updateSelectionActions() {
-        val active = selected.isNotEmpty()
-        selectionBar.visibility = if (active) View.VISIBLE else View.GONE
-        uploadButton.visibility = if (active) View.GONE else View.VISIBLE
-        val single = selected.size == 1
-        selectionBar.getChildAt(0)?.visibility = if (single) View.VISIBLE else View.GONE
-        selectionBar.getChildAt(1)?.visibility = if (single) View.GONE else View.VISIBLE
-        selectionBar.getChildAt(2)?.visibility = if (single) View.GONE else View.VISIBLE
-        selectionBar.getChildAt(3)?.visibility = if (single) View.GONE else View.VISIBLE
-        selectionBar.getChildAt(4)?.visibility = View.VISIBLE
-        selectionBar.contentDescription = if (single) {
-            "Действия для ${Repo.node(selected.first())?.name.orEmpty()}"
-        } else {
-            "Действия для ${selected.size} элементов"
-        }
+        uploadButton.visibility = if (selected.isNotEmpty()) View.GONE else View.VISIBLE
     }
 
     @Deprecated("Deprecated in Java")
@@ -524,8 +461,56 @@ class BrowserActivity : BaseActivity() {
         invalidateOptionsMenu()
     }
 
-    private fun handleItemTap(n: Node) {
-        if (selected.isNotEmpty()) toggleSelected(n) else onItem(n)
+    private fun handleItemTap(n: Node, anchor: View) {
+        if (selected.isNotEmpty()) {
+            toggleSelected(n)
+            if (selected.isNotEmpty()) showSelectionPopup(anchor)
+        } else onItem(n)
+    }
+
+    /** Показывает контекстное всплывающее меню рядом с выделенной карточкой. */
+    private fun showSelectionPopup(anchor: View) {
+        if (selected.isEmpty()) return
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isEmpty()) return
+        val popup = PopupMenu(this, anchor)
+        if (chosen.size == 1) {
+            val node = chosen.first()
+            popup.menu.add(0, 1, 0, if (node.isFolder) "Открыть папку" else "Открыть файл")
+            if (!node.isFolder) {
+                popup.menu.add(0, 2, 1, "Сохранить на устройство")
+                popup.menu.add(0, 3, 2, "Получить ссылку")
+            }
+            popup.menu.add(0, 4, 3, "Переименовать")
+            popup.menu.add(0, 5, 4, "Переместить")
+            popup.menu.add(0, 6, 5, "Копировать")
+            popup.menu.add(0, 7, 6, if (Repo.isInTrash(node)) "Удалить навсегда" else "В корзину")
+            popup.menu.add(0, 8, 7, "Сведения")
+        } else {
+            popup.menu.add(0, 5, 0, "Переместить (${chosen.size})")
+            popup.menu.add(0, 6, 1, "Копировать (${chosen.size})")
+            popup.menu.add(0, 7, 2, "В корзину (${chosen.size})")
+        }
+        popup.menu.add(0, 9, 10, "Снять выделение")
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> onItem(chosen.first())
+                2 -> pickSaveLocation(chosen.first())
+                3 -> shareLink(chosen.first())
+                4 -> rename(chosen.first())
+                5 -> moveOrCopySelected(false)
+                6 -> moveOrCopySelected(true)
+                7 -> if (chosen.size == 1) delete(chosen.first()) else deleteSelected()
+                8 -> showDetails(chosen.first())
+                9 -> {
+                    selected.clear()
+                    applyFilter()
+                    invalidateOptionsMenu()
+                }
+            }
+            true
+        }
+        popup.show()
     }
 
     private fun onItem(n: Node) {
@@ -750,37 +735,6 @@ class BrowserActivity : BaseActivity() {
     }
 
     // ---------- Действия над файлами ----------
-
-    private fun actionsFor(n: Node) {
-        if (n.type == 2 || n.type == 4) return
-        val labels = ArrayList<String>()
-        val acts = ArrayList<() -> Unit>()
-        if (n.isFolder) {
-            labels.add("Открыть папку")
-            acts.add { onItem(n) }
-        } else {
-            labels.add("Открыть файл")
-            acts.add { onItem(n) }
-            labels.add("Сохранить на устройство")
-            acts.add { pickSaveLocation(n) }
-            labels.add("Получить ссылку")
-            acts.add { shareLink(n) }
-        }
-        labels.add("Переименовать")
-        acts.add { rename(n) }
-        labels.add("Переместить")
-        acts.add { chooseDestination(listOf(n), false, current()) }
-        labels.add("Копировать")
-        acts.add { chooseDestination(listOf(n), true, current()) }
-        labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
-        acts.add { delete(n) }
-        labels.add("Сведения")
-        acts.add { showDetails(n) }
-        AlertDialog.Builder(this)
-            .setTitle(n.name)
-            .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
-            .showSecure()
-    }
 
     private fun showDetails(n: Node) {
         val kind = if (n.isFolder) "Папка" else fileKindLabel(n.name)

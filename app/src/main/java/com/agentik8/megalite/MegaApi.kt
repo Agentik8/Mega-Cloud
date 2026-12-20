@@ -191,6 +191,14 @@ class MegaApi {
         sid = s.sid
     }
 
+    // ---------- Квота облачного хранилища ----------
+
+    /** Возвращает использованный объём и общий лимит аккаунта в байтах. */
+    fun fetchStorage(): Pair<Long, Long> {
+        val s = obj(JSONObject().put("a", "uq").put("strg", 1))
+        return s.optLong("cstrg") to s.optLong("mstrg")
+    }
+
     // ---------- Список файлов ----------
 
     fun fetchNodes(s: Session): List<Node> {

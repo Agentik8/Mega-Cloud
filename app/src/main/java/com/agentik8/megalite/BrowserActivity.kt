@@ -22,6 +22,7 @@ import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.SearchView
 import android.widget.TextView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +42,9 @@ class BrowserActivity : BaseActivity() {
     private lateinit var list: ListView
     private lateinit var empty: TextView
     private lateinit var spinner: ProgressBar
+    private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var storageLabel: TextView
+    private lateinit var storageProgress: ProgressBar
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
@@ -84,11 +88,32 @@ class BrowserActivity : BaseActivity() {
             visibility = View.GONE
         }
         spinner = ProgressBar(this)
+        storageLabel = TextView(this).apply {
+            text = "Хранилище: загрузка…"
+            textSize = 13f
+            setPadding(dp(16), dp(10), dp(16), dp(4))
+        }
+        storageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            setPadding(dp(16), 0, dp(16), dp(8))
+        }
         val frame = FrameLayout(this)
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        setContentView(frame)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(storageLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(storageProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        swipeRefresh = SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(Color.rgb(220, 40, 48))
+            setOnRefreshListener { reload() }
+            addView(content)
+        }
+        setContentView(swipeRefresh)
         reload()
     }
 
@@ -104,7 +129,21 @@ class BrowserActivity : BaseActivity() {
         scope.launch {
             try {
                 Diag.log("список: запрос файлов")
-                withContext(Dispatchers.IO) { Repo.refresh() }
+                val quota = withContext(Dispatchers.IO) {
+                    Repo.refresh()
+                    runCatching { Repo.api.fetchStorage() }.getOrNull()
+                }
+                if (quota != null && quota.second > 0L) {
+                    val used = quota.first.coerceAtLeast(0L)
+                    val total = quota.second
+                    storageLabel.text = "Хранилище: ${formatSize(used)} из ${formatSize(total)} (${(used * 100.0 / total).toInt().coerceIn(0, 100)}%)"
+                    storageProgress.progress = (used * 1000L / total).toInt().coerceIn(0, 1000)
+                    storageLabel.visibility = View.VISIBLE
+                    storageProgress.visibility = View.VISIBLE
+                } else {
+                    storageLabel.text = "Информация о хранилище недоступна"
+                    storageProgress.progress = 0
+                }
                 Diag.log("список: в корне элементов ${Repo.root?.let { Repo.children(it).size } ?: -1}")
                 stack.retainAll { Repo.node(it) != null }
                 if (stack.isEmpty()) Repo.root?.let { stack.add(it.handle) }
@@ -121,6 +160,7 @@ class BrowserActivity : BaseActivity() {
                 toast("Не удалось загрузить список: ${e.message ?: "ошибка сети"}")
             } finally {
                 spinner.visibility = View.GONE
+                swipeRefresh.isRefreshing = false
             }
         }
     }
@@ -188,7 +228,6 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 1, 1, "Загрузить файл").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         menu.add(0, 2, 1, "Новая папка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 3, 2, "Открыть ссылку MEGA").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 4, 3, "Обновить").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 5, 4, "Блокировка приложения").apply {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
@@ -208,7 +247,6 @@ class BrowserActivity : BaseActivity() {
             1 -> pickFiles()
             2 -> newFolder()
             3 -> openLink()
-            4 -> reload()
             5 -> toggleLock()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)

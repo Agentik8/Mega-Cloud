@@ -250,7 +250,7 @@ class MegaApi {
      * Возвращает false, если у узла нет миниатюры.
      */
     fun downloadThumbnail(n: Node, dest: File, check: () -> Unit = {}): Boolean {
-        val match = Regex("(?:^|/)${Regex.escape(n.handle)}:0\\\\*([^/]+)").find(n.fileAttributes)
+        val match = Regex("""(?:^|/)${Regex.escape(n.handle)}:0\*([^/]+)""").find(n.fileAttributes)
             ?: return false
         check()
         val attrHandle = match.groupValues[1]

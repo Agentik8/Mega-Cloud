@@ -309,13 +309,19 @@ class BrowserActivity : BaseActivity() {
         thumbnailJobs[node.handle] = scope.launch {
             try {
                 val bitmap = withContext(Dispatchers.IO) {
-                    val temp = File(cacheDir, "thumb_${node.handle}")
-                    try {
-                        if (Repo.api.downloadThumbnail(node, temp) { ensureActive() }) {
-                            BitmapFactory.decodeFile(temp.absolutePath)
-                        } else null
-                    } finally {
-                        temp.delete()
+                    val cached = File(cacheDir, "thumb_cache_${node.handle}")
+                    if (cached.isFile && cached.length() > 0L) {
+                        BitmapFactory.decodeFile(cached.absolutePath)
+                    } else {
+                        val temp = File(cacheDir, "thumb_tmp_${node.handle}")
+                        try {
+                            if (Repo.api.downloadThumbnail(node, temp) { ensureActive() }) {
+                                temp.renameTo(cached)
+                                BitmapFactory.decodeFile((if (cached.isFile) cached else temp).absolutePath)
+                            } else null
+                        } finally {
+                            temp.delete()
+                        }
                     }
                 }
                 if (bitmap != null) {

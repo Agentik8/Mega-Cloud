@@ -22,7 +22,8 @@ class Node(
     var name: String,
     val size: Long,
     val ts: Long,
-    val rawKey: ByteArray // расшифрованный ключ узла: 16 байт у папки, 32 у файла
+    val rawKey: ByteArray, // расшифрованный ключ узла: 16 байт у папки, 32 у файла
+    val fileAttributes: String = ""
 ) {
     val isFolder get() = type != 0
     val aesKey: ByteArray
@@ -229,7 +230,7 @@ class MegaApi {
                         }
                     }
                     if (key == null) continue // чужие общие папки не поддерживаются
-                    val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key)
+                    val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key, o.optString("fa"))
                     val attrs = Crypto.decryptAttr(o.optString("a"), tmp.aesKey)
                     tmp.name = attrs?.optString("n")?.takeIf { it.isNotBlank() } ?: "(без имени)"
                     out.add(tmp)
@@ -237,6 +238,55 @@ class MegaApi {
             }
         }
         return out
+    }
+
+    // ---------- Миниатюры MEGA (file attributes) ----------
+
+    fun hasThumbnail(n: Node): Boolean =
+        !n.isFolder && Regex("(?:^|/)${Regex.escape(n.handle)}:0\\\\*([^/]+)").containsMatchIn(n.fileAttributes)
+
+    /**
+     * Скачивает только атрибут миниатюры MEGA (fatype 0), а не содержимое оригинального файла.
+     * Возвращает false, если у узла нет миниатюры.
+     */
+    fun downloadThumbnail(n: Node, dest: File, check: () -> Unit = {}): Boolean {
+        val match = Regex("(?:^|/)${Regex.escape(n.handle)}:0\\\\*([^/]+)").find(n.fileAttributes)
+            ?: return false
+        check()
+        val attrHandle = match.groupValues[1]
+        val response = obj(
+            JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2)
+        )
+        val url = response.getString("p").trimEnd('/') + "/0"
+        val payload = Crypto.unb64(attrHandle)
+        val conn = open(url)
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(payload.size)
+            conn.outputStream.use { it.write(payload) }
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            check()
+            val data = conn.inputStream.use { it.readBytes() }
+            if (data.size < 12) throw IOException("Некорректный ответ миниатюры MEGA")
+            val length = (data[8].toInt() and 0xff) or
+                ((data[9].toInt() and 0xff) shl 8) or
+                ((data[10].toInt() and 0xff) shl 16) or
+                ((data[11].toInt() and 0xff) shl 24)
+            if (length <= 0 || length > 2 * 1024 * 1024 || data.size < 12 + length) {
+                throw IOException("Некорректный размер миниатюры MEGA")
+            }
+            val encrypted = data.copyOfRange(12, 12 + length)
+            val decrypted = Crypto.cbcZeroIv(n.aesKey, encrypted, false).copyOf(length)
+            dest.parentFile?.mkdirs()
+            dest.writeBytes(decrypted)
+            return true
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        } finally {
+            conn.disconnect()
+        }
     }
 
     // ---------- Скачивание ----------

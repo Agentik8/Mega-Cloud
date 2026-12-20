@@ -112,7 +112,7 @@ object Crypto {
         val m = c.modPow(d, p.multiply(q))
         var bytes = m.toByteArray()
         if (bytes.size > 1 && bytes[0].toInt() == 0) bytes = bytes.copyOfRange(1, bytes.size)
-        return b64(bytes).take(43)
+        return b64(bytes.copyOf(minOf(43, bytes.size)))
     }
 
     // ---------- Атрибуты узлов ----------

@@ -23,12 +23,21 @@ class LoginActivity : BaseActivity() {
     private lateinit var button: Button
     private lateinit var progress: ProgressBar
     private lateinit var error: TextView
+    private lateinit var logView: TextView
+    private lateinit var logBox: LinearLayout
+
+    private fun refreshLog() {
+        val t = Diag.read()
+        logBox.visibility = if (t.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
+        logView.text = t
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // чистим временные файлы, оставшиеся после прошлых запусков
         cacheDir.listFiles()?.forEach { it.deleteRecursively() }
         if (Repo.restore(this)) {
+            Diag.log("запуск: найдена сохранённая сессия")
             openBrowser()
             return
         }
@@ -80,6 +89,38 @@ class LoginActivity : BaseActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(24), 0, 0)
         }, lp)
+        logView = TextView(this).apply {
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        logBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@LoginActivity).apply {
+                text = "Журнал диагностики (без паролей и ключей)"
+                textSize = 12f
+                setPadding(0, dp(16), 0, 0)
+            })
+            addView(logView)
+            addView(Button(this@LoginActivity).apply {
+                text = "Копировать журнал"
+                setOnClickListener {
+                    val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()))
+                    toast("Журнал скопирован")
+                }
+            })
+            addView(Button(this@LoginActivity).apply {
+                text = "Очистить журнал"
+                setOnClickListener {
+                    Diag.clear()
+                    refreshLog()
+                }
+            })
+        }
+        col.addView(logBox, lp)
+        refreshLog()
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             addView(col)
@@ -102,18 +143,24 @@ class LoginActivity : BaseActivity() {
             return
         }
         setBusy(true)
+        Diag.log(if (mfa == null) "вход: старт" else "вход: отправка кода 2FA")
         scope.launch {
             try {
                 val s = withContext(Dispatchers.IO) { Repo.api.login(e, p, mfa) }
+                Diag.log("вход: сессия получена (sid ${s.sid.length} симв., ключ ${s.masterKey.size} байт)")
                 Repo.setSession(this@LoginActivity, s)
                 password.setText("")
                 openBrowser()
             } catch (ex: MegaException) {
                 setBusy(false)
+                Diag.log("вход: ошибка MEGA ${ex.code}: ${ex.message}")
                 if (ex.code == -26) askMfa() else error.text = ex.message
+                refreshLog()
             } catch (ex: Exception) {
                 setBusy(false)
+                Diag.log("вход: ошибка ${ex.javaClass.simpleName}: ${ex.message}")
                 error.text = "Не удалось войти: ${ex.message ?: "ошибка сети"}"
+                refreshLog()
             }
         }
     }

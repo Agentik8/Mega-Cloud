@@ -1,0 +1,43 @@
+package com.agentik8.megalite
+
+import android.content.Context
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Короткий журнал диагностики. Пароли, коды и ключи в него не пишутся. */
+object Diag {
+    private const val PREFS = "diag"
+    private var app: Context? = null
+    private var crashInstalled = false
+
+    fun init(ctx: Context) {
+        app = ctx
+        if (!crashInstalled) {
+            crashInstalled = true
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                try {
+                    log("СБОЙ ${e.javaClass.simpleName}: ${e.message} @ " + e.stackTrace.take(5).joinToString(" | ") { "${it.fileName}:${it.lineNumber}" })
+                } catch (x: Throwable) {
+                    // ничего
+                }
+                prev?.uncaughtException(t, e)
+            }
+        }
+    }
+
+    fun log(msg: String) {
+        val c = app ?: return
+        val sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val line = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + " " + msg.take(400)
+        val all = ((sp.getString("log", "") ?: "").lines().filter { it.isNotBlank() } + line).takeLast(30).joinToString("\n")
+        sp.edit().putString("log", all).commit()
+    }
+
+    fun read(): String = app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getString("log", "") ?: ""
+
+    fun clear() {
+        app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.clear()?.commit()
+    }
+}

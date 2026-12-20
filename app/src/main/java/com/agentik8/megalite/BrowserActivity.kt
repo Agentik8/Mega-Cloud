@@ -64,6 +64,7 @@ class BrowserActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!Repo.restore(this)) {
+            Diag.log("список: нет сохранённой сессии, возврат на вход")
             goToLogin()
             return
         }
@@ -99,16 +100,21 @@ class BrowserActivity : BaseActivity() {
         spinner.visibility = View.VISIBLE
         scope.launch {
             try {
+                Diag.log("список: запрос файлов")
                 withContext(Dispatchers.IO) { Repo.refresh() }
+                Diag.log("список: в корне элементов ${Repo.root?.let { Repo.children(it).size } ?: -1}")
                 stack.retainAll { Repo.node(it) != null }
                 if (stack.isEmpty()) Repo.root?.let { stack.add(it.handle) }
                 show()
             } catch (e: MegaException) {
+                Diag.log("список: ошибка MEGA ${e.code}: ${e.message}")
                 if (e.code == -15) {
                     Repo.logout(this@BrowserActivity)
+                    toast("Сервер отклонил сессию (-15). Журнал на экране входа.")
                     goToLogin()
                 } else toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                Diag.log("список: ошибка ${e.javaClass.simpleName}: ${e.message}")
                 toast("Не удалось загрузить список: ${e.message ?: "ошибка сети"}")
             } finally {
                 spinner.visibility = View.GONE

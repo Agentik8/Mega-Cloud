@@ -76,8 +76,15 @@ class BrowserActivity : BaseActivity() {
             val metaView = v.getChildAt(1) as TextView
             val inGrid = parent is GridView
             v.gravity = if (inGrid) Gravity.CENTER else Gravity.CENTER_VERTICAL
-            v.minimumHeight = dp(if (inGrid) 112 else 64)
+            v.minimumHeight = dp(if (inGrid) 116 else 72)
             v.setPadding(dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12), dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12))
+            v.background = GradientDrawable().apply {
+                setColor(if (selected.contains(n.handle)) Color.rgb(75, 48, 52) else Color.rgb(38, 38, 42))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), if (selected.contains(n.handle)) Color.rgb(220, 65, 72) else Color.rgb(65, 65, 70))
+            }
+            (v.layoutParams as? android.widget.AbsListView.LayoutParams)?.let { }
+            v.isFocusable = true
             titleView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
             titleView.textSize = if (inGrid) 14f else 16f
             titleView.maxLines = if (inGrid) 3 else 2
@@ -96,8 +103,11 @@ class BrowserActivity : BaseActivity() {
             return
         }
         list = ListView(this)
-        list.setPadding(0, 0, 0, dp(80))
+        list.setPadding(dp(10), dp(6), dp(10), dp(88))
         list.clipToPadding = false
+        list.divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        list.dividerHeight = dp(8)
+        list.selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
         list.setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
@@ -107,8 +117,9 @@ class BrowserActivity : BaseActivity() {
             horizontalSpacing = dp(8)
             verticalSpacing = dp(8)
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            setPadding(dp(8), 0, dp(8), dp(80))
+            setPadding(dp(8), dp(6), dp(8), dp(88))
             clipToPadding = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
             adapter = this@BrowserActivity.adapter
             visibility = View.GONE
             setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
@@ -123,12 +134,23 @@ class BrowserActivity : BaseActivity() {
         storageLabel = TextView(this).apply {
             text = "Хранилище: загрузка…"
             textSize = 13f
-            setPadding(dp(16), dp(10), dp(16), dp(4))
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(14), dp(10), dp(14), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(12).toFloat()
+            }
         }
         storageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
-            setPadding(dp(16), 0, dp(16), dp(8))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(220, 55, 62))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(75, 75, 80))
+            setPadding(dp(14), 0, dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(12).toFloat()
+            }
         }
         val frame = FrameLayout(this)
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -154,7 +176,11 @@ class BrowserActivity : BaseActivity() {
         breadcrumb = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(30, 30, 34))
+                cornerRadius = dp(12).toFloat()
+            }
         }
         val breadcrumbScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -255,7 +281,11 @@ class BrowserActivity : BaseActivity() {
                 text = label
                 textSize = 14f
                 setTextColor(if (stackIndex == stack.lastIndex) Color.WHITE else Color.LTGRAY)
-                setPadding(dp(8), dp(7), dp(8), dp(7))
+                background = GradientDrawable().apply {
+                    setColor(if (stackIndex == stack.lastIndex) Color.rgb(180, 35, 43) else Color.rgb(52, 52, 58))
+                    cornerRadius = dp(9).toFloat()
+                }
+                setPadding(dp(10), dp(7), dp(10), dp(7))
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -379,9 +409,8 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 12, 10, "Переместить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 15, 13, "Порядок сортировки: возрастание / убывание").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 16, 14, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 15, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 16, 13, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 14, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -409,7 +438,6 @@ class BrowserActivity : BaseActivity() {
             12 -> moveOrCopySelected(false)
             13 -> moveOrCopySelected(true)
             14 -> deleteSelected()
-            15 -> { sortDescending = !sortDescending; applyFilter(); toast(if (sortDescending) "Порядок: убывание" else "Порядок: возрастание") }
             16 -> chooseTypeFilter()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
@@ -437,7 +465,13 @@ class BrowserActivity : BaseActivity() {
                 sortMode = which + 1
                 d.dismiss()
                 applyFilter()
-            }.setNegativeButton("Отмена", null).showSecure()
+            }
+            .setNeutralButton(if (sortDescending) "По убыванию ↓" else "По возрастанию ↑") { _, _ ->
+                sortDescending = !sortDescending
+                applyFilter()
+                chooseSort()
+            }
+            .setNegativeButton("Готово", null).showSecure()
     }
 
     private fun moveOrCopySelected(copy: Boolean) {

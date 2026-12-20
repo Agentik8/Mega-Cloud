@@ -44,6 +44,7 @@ class BrowserActivity : BaseActivity() {
     private var pendingSave: Node? = null
     private val selected = LinkedHashSet<String>()
     private var sortMode = 0
+    private var sortDescending = false
     private var gridMode = false
     private lateinit var list: ListView
     private lateinit var grid: GridView
@@ -262,15 +263,18 @@ class BrowserActivity : BaseActivity() {
     private fun applyFilter() {
         val q = searchQuery.trim()
         val filtered = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
-        items = when (sortMode) {
-            1 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
-            2 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { -it.size }))
-            3 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { -it.ts }))
+        val sorted = when (sortMode) {
+            2 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.size }))
+            3 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.ts }))
             4 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { extOf(it.name) }, { it.name.lowercase() }))
             else -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
         }
+        items = if (sortDescending && sortMode != 0) {
+            sorted.filter { it.isFolder } + sorted.filterNot { it.isFolder }.asReversed()
+        } else sorted
         adapter.notifyDataSetChanged()
-        empty.text = if (folderItems.isEmpty()) "Здесь пусто" else "Ничего не найдено"
+        title = if (selected.isEmpty()) (current()?.name ?: "MEGA Lite") else "Выбрано: ${selected.size}"
+        empty.text = if (folderItems.isEmpty()) "Папка пуста\nНажмите +, чтобы загрузить файлы" else "Ничего не найдено\nИзмените запрос поиска"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
 
@@ -354,14 +358,16 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 12, 10, "Переместить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 13, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 15, 13, "Порядок сортировки: возрастание / убывание").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 14, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
         val hasSelection = selected.isNotEmpty()
-        menu.findItem(11)?.isVisible = !hasSelection
+        menu.findItem(11)?.title = if (hasSelection) "Снять выделение" else "Выбрать все"
+        menu.findItem(11)?.isVisible = true
         menu.findItem(12)?.isVisible = hasSelection
         menu.findItem(13)?.isVisible = hasSelection
         menu.findItem(14)?.isVisible = hasSelection
@@ -377,10 +383,11 @@ class BrowserActivity : BaseActivity() {
             8 -> chooseSort()
             9 -> { gridMode = !gridMode; list.visibility = if (gridMode) View.GONE else View.VISIBLE; grid.visibility = if (gridMode) View.VISIBLE else View.GONE }
             10 -> showTransfers()
-            11 -> { selected.clear(); selected.addAll(items.map { it.handle }); applyFilter(); invalidateOptionsMenu() }
+            11 -> { if (selected.isEmpty()) selected.addAll(items.map { it.handle }) else selected.clear(); applyFilter(); invalidateOptionsMenu() }
             12 -> moveOrCopySelected(false)
             13 -> moveOrCopySelected(true)
             14 -> deleteSelected()
+            15 -> { sortDescending = !sortDescending; applyFilter(); toast(if (sortDescending) "Порядок: убывание" else "Порядок: возрастание") }
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()
@@ -456,6 +463,24 @@ class BrowserActivity : BaseActivity() {
             .setPositiveButton("Закрыть", null).showSecure()
     }
 
+    private fun fileGlyph(name: String): String = when (kindOf(name)) {
+        Kind.IMAGE -> "🖼"
+        Kind.VIDEO -> "🎬"
+        Kind.AUDIO -> "♫"
+        Kind.PDF -> "📕"
+        Kind.TEXT -> "📄"
+        Kind.OTHER -> "📦"
+    }
+
+    private fun fileKindLabel(name: String): String = when (kindOf(name)) {
+        Kind.IMAGE -> "Изображение"
+        Kind.VIDEO -> "Видео"
+        Kind.AUDIO -> "Аудио"
+        Kind.PDF -> "PDF-документ"
+        Kind.TEXT -> "Текстовый документ"
+        Kind.OTHER -> extOf(name).uppercase().ifBlank { "Файл" }
+    }
+
     private fun toggleLock() {
         if (AppLock.enabled(this)) {
             AppLock.setEnabled(this, false)
@@ -486,6 +511,8 @@ class BrowserActivity : BaseActivity() {
         acts.add { chooseDestination(listOf(n), false, current()) }
         labels.add("Копировать")
         acts.add { chooseDestination(listOf(n), true, current()) }
+        labels.add("Сведения")
+        acts.add { showDetails(n) }
         labels.add("Переименовать")
         acts.add { rename(n) }
         labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
@@ -494,6 +521,20 @@ class BrowserActivity : BaseActivity() {
             .setTitle(n.name)
             .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
             .showSecure()
+    }
+
+    private fun showDetails(n: Node) {
+        val kind = if (n.isFolder) "Папка" else fileKindLabel(n.name)
+        val parent = Repo.node(n.parent)?.name ?: "—"
+        val details = buildString {
+            append("Тип: ").append(kind)
+            if (!n.isFolder) append("\nРазмер: ").append(formatSize(n.size))
+            append("\nИзменено: ").append(formatDate(n.ts).ifBlank { "неизвестно" })
+            append("\nРасположение: ").append(parent)
+            append("\nИдентификатор: ").append(n.handle)
+        }
+        AlertDialog.Builder(this).setTitle(n.name).setMessage(details)
+            .setPositiveButton("Закрыть", null).showSecure()
     }
 
     private fun confirm(title: String, msg: String, ok: () -> Unit) {

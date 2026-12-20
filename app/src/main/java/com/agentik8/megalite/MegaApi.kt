@@ -70,20 +70,40 @@ class MegaApi {
     /** Один запрос к API. Возвращает JSONObject, строку или число. */
     fun call(cmd: JSONObject): Any {
         var attempt = 0
+        var challenges = 0
+        var proof: String? = null
         while (true) {
             val s = sid
             val url = "https://g.api.mega.co.nz/cs?id=${seq.incrementAndGet()}" + (if (s != null) "&sid=$s" else "")
             val conn = open(url)
-            val text: String
+            var text = ""
+            var challenge: String? = null
             try {
                 conn.requestMethod = "POST"
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
+                if (proof != null) conn.setRequestProperty("X-Hashcash", proof)
                 conn.outputStream.use { it.write(JSONArray().put(cmd).toString().toByteArray()) }
-                if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-                text = conn.inputStream.use { String(it.readBytes()) }.trim()
+                val code = conn.responseCode
+                if (code == 402) {
+                    // MEGA просит доказательство работы (hashcash): решаем задачу и повторяем запрос
+                    challenge = conn.getHeaderField("X-Hashcash") ?: throw IOException("Сервер MEGA отклонил запрос (402)")
+                } else {
+                    if (code != 200) throw IOException("HTTP $code")
+                    text = conn.inputStream.use { String(it.readBytes()) }.trim()
+                }
             } finally {
                 conn.disconnect()
+            }
+            if (challenge != null) {
+                if (++challenges > 5) throw IOException("Сервер MEGA не принял проверку (402)")
+                val parts = challenge.split(":")
+                val easiness = parts.getOrNull(1)?.toIntOrNull()
+                if (parts.size != 4 || parts[0] != "1" || easiness == null || easiness !in 0..255) {
+                    throw IOException("Неизвестный формат проверки MEGA")
+                }
+                proof = "1:${parts[3]}:" + Hashcash.solve(parts[3], easiness)
+                continue
             }
             val value: Any = if (text.startsWith("[")) JSONArray(text).get(0) else text.toIntOrNull() ?: throw IOException("Некорректный ответ сервера")
             if (value is Int && value < 0) {

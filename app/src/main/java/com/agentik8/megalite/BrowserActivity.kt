@@ -328,8 +328,11 @@ class BrowserActivity : BaseActivity() {
                     thumbnailCache.put(node.handle, bitmap)
                     adapter.notifyDataSetChanged()
                 }
-            } catch (_: Exception) {
-                // Нет миниатюры или ошибка сети — карточка остаётся с обычной иконкой.
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the normal file glyph, but retain the error in diagnostics instead of hiding it.
+                Diag.log("миниатюра: ${e.javaClass.simpleName}: ${e.message ?: "ошибка"}")
             } finally {
                 thumbnailJobs.remove(node.handle)
             }

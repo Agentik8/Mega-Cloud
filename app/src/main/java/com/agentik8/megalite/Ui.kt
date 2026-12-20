@@ -1,0 +1,134 @@
+package com.agentik8.megalite
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.Intent
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.text.DateFormat
+import java.util.Date
+
+/** Базовая Activity: запрет скриншотов, блокировка приложения, корутины, привязанные к жизненному циклу. */
+open class BaseActivity : Activity() {
+    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.onStart(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppLock.onStop()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AppLock.handleResult(this, requestCode, resultCode)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+}
+
+/** Диалог с прогрессом передачи файла и кнопкой отмены. */
+class TransferDialog(private val a: Activity, title: String, onCancel: () -> Unit) {
+    private val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
+    private val label = TextView(a)
+    private val dialog: Dialog
+    private var lastUi = 0L
+
+    init {
+        val pad = (20 * a.resources.displayMetrics.density).toInt()
+        val box = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            addView(label)
+            addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        bar.max = 1000
+        bar.isIndeterminate = true
+        dialog = AlertDialog.Builder(a)
+            .setTitle(title)
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("Отмена") { _, _ -> onCancel() }
+            .create()
+        dialog.show()
+    }
+
+    fun update(done: Long, total: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastUi < 120 && done < total) return
+        lastUi = now
+        a.runOnUiThread {
+            if (total > 0) {
+                bar.isIndeterminate = false
+                bar.progress = (done * 1000 / total).toInt()
+                label.text = "${formatSize(done)} из ${formatSize(total)}"
+            }
+        }
+    }
+
+    fun dismiss() {
+        if (dialog.isShowing) dialog.dismiss()
+    }
+}
+
+fun formatSize(b: Long): String {
+    if (b < 1024) return "$b Б"
+    val units = arrayOf("КБ", "МБ", "ГБ", "ТБ")
+    var v = b / 1024.0
+    var i = 0
+    while (v >= 1024 && i < units.size - 1) {
+        v /= 1024
+        i++
+    }
+    return String.format("%.1f %s", v, units[i])
+}
+
+fun formatDate(ts: Long): String =
+    if (ts <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ts * 1000))
+
+fun extOf(name: String): String = name.substringAfterLast('.', "").lowercase()
+
+enum class Kind { IMAGE, VIDEO, AUDIO, PDF, TEXT, OTHER }
+
+fun kindOf(name: String): Kind = when (extOf(name)) {
+    "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> Kind.IMAGE
+    "mp4", "mkv", "webm", "3gp", "mov", "m4v" -> Kind.VIDEO
+    "mp3", "m4a", "aac", "ogg", "oga", "wav", "flac", "opus" -> Kind.AUDIO
+    "pdf" -> Kind.PDF
+    "txt", "md", "json", "xml", "csv", "log", "ini", "yaml", "yml", "html", "htm", "css", "js", "kt", "java", "py", "c", "cpp", "h", "sh", "sql", "conf", "srt" -> Kind.TEXT
+    else -> Kind.OTHER
+}
+
+fun Activity.hide(v: View) {
+    v.visibility = View.GONE
+}
+
+fun centerParams(): LinearLayout.LayoutParams =
+    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER }

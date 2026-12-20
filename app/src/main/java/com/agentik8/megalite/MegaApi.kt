@@ -242,23 +242,31 @@ class MegaApi {
 
     // ---------- Миниатюры MEGA (file attributes) ----------
 
-    fun hasThumbnail(n: Node): Boolean =
-        !n.isFolder && Regex("""(?:^|/)${Regex.escape(n.handle)}:0\*([^/]+)""").containsMatchIn(n.fileAttributes)
+    private fun thumbnailAttribute(n: Node): String? {
+        if (n.isFolder) return null
+        // MEGA encodes file attributes as /<type>*<base64-handle>, not <nodeHandle>:<type>*...
+        for (type in listOf(0, 1)) {
+            val match = Regex("""(?:^|/)$type\*([^/]+)""").find(n.fileAttributes)
+            if (match != null) return match.groupValues[1]
+        }
+        return null
+    }
+
+    fun hasThumbnail(n: Node): Boolean = thumbnailAttribute(n) != null
 
     /**
-     * Скачивает только атрибут миниатюры MEGA (fatype 0), а не содержимое оригинального файла.
-     * Возвращает false, если у узла нет миниатюры.
+     * Скачивает MEGA thumbnail (type 0), а при его отсутствии — preview (type 1).
+     * Содержимое исходного фото/видео не загружается.
      */
     fun downloadThumbnail(n: Node, dest: File, check: () -> Unit = {}): Boolean {
-        val match = Regex("""(?:^|/)${Regex.escape(n.handle)}:0\*([^/]+)""").find(n.fileAttributes)
-            ?: return false
+        val attrHandle = thumbnailAttribute(n) ?: return false
         check()
-        val attrHandle = match.groupValues[1]
         val response = obj(
-            JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2)
+            JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2).put("v", 3)
         )
         val url = response.getString("p").trimEnd('/') + "/0"
         val payload = Crypto.unb64(attrHandle)
+        if (payload.size != 8) throw IOException("Некорректный идентификатор file attribute MEGA")
         val conn = open(url)
         try {
             conn.requestMethod = "POST"

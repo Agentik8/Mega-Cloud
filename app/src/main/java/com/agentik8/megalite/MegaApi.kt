@@ -48,6 +48,7 @@ class MegaApi {
         -2 -> "Неверные параметры запроса"
         -3, -4 -> "Сервер перегружен, попробуйте позже"
         -6 -> "Слишком много попыток, подождите немного"
+        -8 -> "Код двухфакторной аутентификации не принят: он неверный или успел устареть. Введите новый код"
         -9 -> "Неверный email или пароль"
         -11 -> "Нет доступа"
         -13 -> "Файл недоступен"
@@ -117,7 +118,7 @@ class MegaApi {
                     Thread.sleep(300L * attempt)
                     continue
                 }
-                throw MegaException(value, explain(value))
+                throw MegaException(value, explain(value) + (if (diag.isNotEmpty()) " $diag" else ""))
             }
             return value
         }
@@ -127,23 +128,45 @@ class MegaApi {
 
     // ---------- Вход ----------
 
+    // Ключ, посчитанный при первой попытке: при вводе кода 2FA не тратим время заново,
+    // иначе одноразовый код успевает устареть.
+    private var pendingKey: ByteArray? = null
+    private var pendingHash: String? = null
+    private var pendingEmail: String? = null
+
     fun login(email: String, password: String, mfa: String?): Session {
         val e = email.trim().lowercase()
         sid = null
-        val pre = obj(JSONObject().put("a", "us0").put("user", e))
         val pwKey: ByteArray
         val uh: String
-        if (pre.optInt("v", 1) == 2) {
-            val r = Crypto.deriveV2(password, pre.getString("s"))
-            pwKey = r.first
-            uh = r.second
+        val cachedKey = pendingKey
+        val cachedHash = pendingHash
+        if (!mfa.isNullOrBlank() && cachedKey != null && cachedHash != null && pendingEmail == e) {
+            pwKey = cachedKey
+            uh = cachedHash
         } else {
-            pwKey = Crypto.prepareKeyV1(password.toByteArray(Charsets.UTF_8))
-            uh = Crypto.stringHashV1(e, pwKey)
+            val pre = obj(JSONObject().put("a", "us0").put("user", e))
+            if (pre.optInt("v", 1) == 2) {
+                val r = Crypto.deriveV2(password, pre.getString("s"))
+                pwKey = r.first
+                uh = r.second
+            } else {
+                pwKey = Crypto.prepareKeyV1(password.toByteArray(Charsets.UTF_8))
+                uh = Crypto.stringHashV1(e, pwKey)
+            }
+            pendingKey = pwKey
+            pendingHash = uh
+            pendingEmail = e
         }
         val cmd = JSONObject().put("a", "us").put("user", e).put("uh", uh)
         if (!mfa.isNullOrBlank()) cmd.put("mfa", mfa.trim())
-        val r = obj(cmd)
+        val r = try {
+            obj(cmd)
+        } catch (ex: MegaException) {
+            if (ex.code != -26 && ex.code != -8) clearPending()
+            throw ex
+        }
+        clearPending()
         val master = Crypto.ecb(pwKey, Crypto.unb64(r.getString("k")), false).copyOf(16)
         val newSid: String
         if (r.has("csid")) {
@@ -156,6 +179,12 @@ class MegaApi {
         } else throw MegaException(-9, explain(-9))
         sid = newSid
         return Session(newSid, master, r.optString("u"), e)
+    }
+
+    fun clearPending() {
+        pendingKey = null
+        pendingHash = null
+        pendingEmail = null
     }
 
     fun resume(s: Session) {

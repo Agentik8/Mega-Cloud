@@ -22,7 +22,8 @@ class Node(
     var name: String,
     val size: Long,
     val ts: Long,
-    val rawKey: ByteArray // расшифрованный ключ узла: 16 байт у папки, 32 у файла
+    val rawKey: ByteArray, // расшифрованный ключ узла: 16 байт у папки, 32 у файла
+    val fileAttributes: String = ""
 ) {
     val isFolder get() = type != 0
     val aesKey: ByteArray
@@ -229,7 +230,7 @@ class MegaApi {
                         }
                     }
                     if (key == null) continue // чужие общие папки не поддерживаются
-                    val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key)
+                    val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key, o.optString("fa"))
                     val attrs = Crypto.decryptAttr(o.optString("a"), tmp.aesKey)
                     tmp.name = attrs?.optString("n")?.takeIf { it.isNotBlank() } ?: "(без имени)"
                     out.add(tmp)
@@ -239,6 +240,75 @@ class MegaApi {
         return out
     }
 
+    // ---------- Миниатюры MEGA (file attributes) ----------
+
+    private data class FileAttribute(val type: Int, val handle: String)
+
+    private fun thumbnailAttribute(n: Node): FileAttribute? {
+        if (n.isFolder || n.fileAttributes.isBlank()) return null
+        // Accept both node-qualified fa entries and legacy type-prefixed entries.
+        // A node-qualified entry is preferred to avoid selecting another node attribute.
+        val qualified = Regex(Regex.escape(n.handle) + ":(0|1)\\*([^/]+)")
+            .findAll(n.fileAttributes).toList()
+        val candidates = if (qualified.isNotEmpty()) qualified else {
+            Regex("""(?:^|/)(0|1)\\*([^/]+)""").findAll(n.fileAttributes).toList()
+        }
+        val match = candidates.firstOrNull { it.groupValues[1] == "0" }
+            ?: candidates.firstOrNull { it.groupValues[1] == "1" }
+            ?: return null
+        return FileAttribute(match.groupValues[1].toInt(), match.groupValues[2])
+    }
+    fun hasThumbnail(n: Node): Boolean = thumbnailAttribute(n) != null
+
+    /** Fetches only MEGA file attributes; original media is never downloaded. */
+    fun downloadThumbnail(n: Node, dest: File, check: () -> Unit = {}): Boolean {
+        val attribute = thumbnailAttribute(n) ?: return false
+        val attrHandle = attribute.handle
+        check()
+        val response = obj(JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2).put("v", 3))
+        val url = response.getString("p").trimEnd('/') + "/" + attribute.type
+        val payload = Crypto.unb64(attrHandle)
+        if (payload.size != 8) throw IOException("Некорректный идентификатор file attribute MEGA")
+        val conn = open(url)
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(payload.size)
+            conn.outputStream.use { it.write(payload) }
+            if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
+            check()
+            val data = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    check()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 2 * 1024 * 1024 + 12) throw IOException("Миниатюра MEGA превышает допустимый размер")
+                    out.write(buffer, 0, count)
+                }
+                out.toByteArray()
+            }
+            if (data.size < 12) throw IOException("Некорректный ответ миниатюры MEGA")
+            val length = (data[8].toInt() and 0xff) or ((data[9].toInt() and 0xff) shl 8) or
+                ((data[10].toInt() and 0xff) shl 16) or ((data[11].toInt() and 0xff) shl 24)
+            if (length <= 0 || length > 2 * 1024 * 1024 || data.size != 12 + length || length % 16 != 0) {
+                throw IOException("Некорректный размер миниатюры MEGA")
+            }
+            val encrypted = data.copyOfRange(12, 12 + length)
+            val decrypted = Crypto.cbcZeroIv(n.aesKey, encrypted, false).copyOf(length)
+            dest.parentFile?.mkdirs()
+            dest.writeBytes(decrypted)
+            return true
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        } finally {
+            conn.disconnect()
+        }
+    }
     // ---------- Скачивание ----------
 
     fun sourceForNode(n: Node): DlSource {
@@ -379,6 +449,21 @@ class MegaApi {
                 .put("attr", Crypto.encryptAttr(newName, n.aesKey))
                 .put("key", Crypto.b64(Crypto.ecb(s.masterKey, n.rawKey, true)))
         )
+    }
+
+    fun moveNode(n: Node, destination: Node) {
+        if (n.handle == destination.handle) throw IllegalArgumentException("Папка не может быть собственным назначением")
+        call(JSONObject().put("a", "m").put("n", n.handle).put("t", destination.handle))
+    }
+
+    /** Создаёт копию узла в том же аккаунте, сохраняя исходные зашифрованные атрибуты и ключ. */
+    fun copyNode(s: Session, n: Node, destination: Node) {
+        val copied = JSONObject()
+            .put("h", n.handle)
+            .put("t", n.type)
+            .put("a", Crypto.encryptAttr(n.name, n.aesKey))
+            .put("k", Crypto.b64(Crypto.ecb(s.masterKey, n.rawKey, true)))
+        call(JSONObject().put("a", "p").put("t", destination.handle).put("n", JSONArray().put(copied)))
     }
 
     fun moveToTrash(n: Node, trash: Node) {

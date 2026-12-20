@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -16,11 +17,15 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.PopupMenu
 import android.widget.SearchView
 import android.widget.TextView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -29,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import android.util.LruCache
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -40,12 +46,24 @@ class BrowserActivity : BaseActivity() {
     private var folderItems: List<Node> = emptyList()
     private var searchQuery: String = ""
     private var pendingSave: Node? = null
+    private val selected = LinkedHashSet<String>()
+    private var sortMode = 0
+    private var sortDescending = false
+    private var typeFilter = 0
+    private var gridMode = false
     private lateinit var list: ListView
+    private lateinit var grid: GridView
     private lateinit var empty: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var breadcrumb: LinearLayout
     private lateinit var storageLabel: TextView
     private lateinit var storageProgress: ProgressBar
+    private lateinit var uploadButton: TextView
+    private val thumbnailCache = object : LruCache<String, android.graphics.Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+    private val thumbnailJobs = HashMap<String, Job>()
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
@@ -54,17 +72,75 @@ class BrowserActivity : BaseActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val ctx = this@BrowserActivity
             val v = convertView as? LinearLayout ?: LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                addView(TextView(ctx).apply { textSize = 16f })
-                addView(TextView(ctx).apply {
-                    textSize = 12f
-                    setTextColor(Color.GRAY)
+                addView(ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(28, 28, 32))
+                        cornerRadius = dp(8).toFloat()
+                    }
+                }, LinearLayout.LayoutParams(dp(64), dp(64)))
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(ctx).apply { textSize = 16f })
+                    addView(TextView(ctx).apply {
+                        textSize = 12f
+                        setTextColor(Color.GRAY)
+                    })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(12)
                 })
             }
             val n = items[position]
-            (v.getChildAt(0) as TextView).text = (if (n.isFolder) "\uD83D\uDCC1  " else "\uD83D\uDCC4  ") + n.name
-            (v.getChildAt(1) as TextView).text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+            val inGrid = parent is GridView
+            val thumbView = v.getChildAt(0) as ImageView
+            val textBox = v.getChildAt(1) as LinearLayout
+            val titleView = textBox.getChildAt(0) as TextView
+            val metaView = textBox.getChildAt(1) as TextView
+            v.orientation = if (inGrid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            v.gravity = if (inGrid) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            thumbView.layoutParams = if (inGrid) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(82)).apply { bottomMargin = dp(8) }
+            } else {
+                LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) }
+            }
+            textBox.layoutParams = if (inGrid) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            } else {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            v.minimumHeight = dp(if (inGrid) 116 else 72)
+            v.setPadding(dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12), dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12))
+            v.background = GradientDrawable().apply {
+                setColor(if (selected.contains(n.handle)) Color.rgb(75, 48, 52) else Color.rgb(38, 38, 42))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), if (selected.contains(n.handle)) Color.rgb(220, 65, 72) else Color.rgb(65, 65, 70))
+            }
+            (v.layoutParams as? android.widget.AbsListView.LayoutParams)?.let { }
+            // Обрабатываем нажатия на самой карточке: так ListView/GridView
+            // не теряют события из-за фокусируемых дочерних представлений.
+            v.isFocusable = false
+            v.isClickable = true
+            titleView.isFocusable = false
+            titleView.isClickable = false
+            metaView.isFocusable = false
+            metaView.isClickable = false
+            v.setOnClickListener { handleItemTap(n, v) }
+            v.setOnLongClickListener {
+                toggleSelected(n)
+                showSelectionPopup(v)
+                true
+            }
+            titleView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
+            titleView.textSize = if (inGrid) 14f else 16f
+            titleView.maxLines = if (inGrid) 3 else 2
+            titleView.text = (if (selected.contains(n.handle)) "☑ " else "") + (if (n.isFolder) "📁 " else fileGlyph(n.name) + " ") + n.name
+            metaView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
+            metaView.text = if (n.isFolder) "Папка" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+            bindThumbnail(n, thumbView)
             return v
         }
     }
@@ -77,37 +153,69 @@ class BrowserActivity : BaseActivity() {
             return
         }
         list = ListView(this)
-        list.setPadding(0, 0, 0, dp(80))
+        list.setPadding(dp(10), dp(6), dp(10), dp(88))
         list.clipToPadding = false
+        list.divider = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        list.dividerHeight = dp(8)
+        list.selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> onItem(items[pos]) }
-        list.setOnItemLongClickListener { _, _, pos, _ ->
-            actionsFor(items[pos])
-            true
+        // Нажатия обрабатываются непосредственно карточками в адаптере.
+        grid = GridView(this).apply {
+            numColumns = GridView.AUTO_FIT
+            columnWidth = dp(112)
+            horizontalSpacing = dp(8)
+            verticalSpacing = dp(8)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            setPadding(dp(8), dp(6), dp(8), dp(88))
+            clipToPadding = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            adapter = this@BrowserActivity.adapter
+            visibility = View.GONE
+            // Нажатия обрабатываются непосредственно карточками в адаптере.
         }
         empty = TextView(this).apply {
-            text = "Здесь пусто"
+            text = "Папка пуста\\nНажмите +, чтобы загрузить файлы"
             gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(18).toFloat()
+            }
             visibility = View.GONE
         }
         spinner = ProgressBar(this)
         storageLabel = TextView(this).apply {
             text = "Хранилище: загрузка…"
             textSize = 13f
-            setPadding(dp(16), dp(10), dp(16), dp(4))
+            setTextColor(Color.LTGRAY)
+            setPadding(dp(14), dp(10), dp(14), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(12).toFloat()
+            }
         }
         storageProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
-            setPadding(dp(16), 0, dp(16), dp(8))
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(220, 55, 62))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.rgb(75, 75, 80))
+            setPadding(dp(14), 0, dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 34, 39))
+                cornerRadius = dp(12).toFloat()
+            }
         }
         val frame = FrameLayout(this)
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-        val uploadButton = TextView(this).apply {
+        uploadButton = TextView(this).apply {
             text = "+"
             textSize = 32f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             contentDescription = "Загрузить файлы"
@@ -121,8 +229,23 @@ class BrowserActivity : BaseActivity() {
         frame.addView(uploadButton, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
             setMargins(0, 0, dp(20), dp(20))
         })
+
+        breadcrumb = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(30, 30, 34))
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        val breadcrumbScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(breadcrumb, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(breadcrumbScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(storageLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(storageProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -134,6 +257,52 @@ class BrowserActivity : BaseActivity() {
         }
         setContentView(swipeRefresh)
         reload()
+    }
+
+    /** Загружает только небольшие MEGA file attributes; оригинал фото/видео не запрашивается. */
+    private fun bindThumbnail(node: Node, view: ImageView) {
+        val media = !node.isFolder && (kindOf(node.name) == Kind.IMAGE || kindOf(node.name) == Kind.VIDEO)
+        val supported = media && Repo.api.hasThumbnail(node)
+        view.tag = node.handle
+        view.setImageDrawable(null)
+        view.visibility = if (supported) View.VISIBLE else View.INVISIBLE
+        if (!supported) return
+        thumbnailCache.get(node.handle)?.let {
+            view.setImageBitmap(it)
+            return
+        }
+        if (thumbnailJobs.containsKey(node.handle)) return
+        thumbnailJobs[node.handle] = scope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    val cached = File(cacheDir, "thumb_cache_v2_${node.handle}")
+                    if (cached.isFile && cached.length() > 0L) {
+                        BitmapFactory.decodeFile(cached.absolutePath)
+                    } else {
+                        val temp = File(cacheDir, "thumb_tmp_v2_${node.handle}")
+                        try {
+                            if (Repo.api.downloadThumbnail(node, temp) { ensureActive() }) {
+                                temp.renameTo(cached)
+                                BitmapFactory.decodeFile((if (cached.isFile) cached else temp).absolutePath)
+                            } else null
+                        } finally {
+                            temp.delete()
+                        }
+                    }
+                }
+                if (bitmap != null) {
+                    thumbnailCache.put(node.handle, bitmap)
+                    adapter.notifyDataSetChanged()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the normal file glyph, but retain the error in diagnostics instead of hiding it.
+                Diag.log("миниатюра: ${e.javaClass.simpleName}: ${e.message ?: "ошибка"}")
+            } finally {
+                thumbnailJobs.remove(node.handle)
+            }
+        }
     }
 
     private fun goToLogin() {
@@ -188,21 +357,96 @@ class BrowserActivity : BaseActivity() {
         val cur = current() ?: return
         folderItems = Repo.children(cur)
         title = cur.name
+        renderBreadcrumb()
         applyFilter()
+    }
+
+    /** Постоянная цепочка пути: переход к любому родителю одним нажатием. */
+    private fun renderBreadcrumb() {
+        breadcrumb.removeAllViews()
+        val path = stack.mapIndexedNotNull { index, handle -> Repo.node(handle)?.let { index to it } }
+        path.forEachIndexed { position, entry ->
+            val (stackIndex, folder) = entry
+            if (position > 0) {
+                breadcrumb.addView(TextView(this).apply {
+                    text = "›"
+                    textSize = 18f
+                    setTextColor(Color.GRAY)
+                    setPadding(dp(5), 0, dp(5), 0)
+                })
+            }
+            val label = when {
+                position == 0 -> "Мой диск"
+                stackIndex == path.lastIndex && folder.name.isBlank() -> "Папка"
+                else -> folder.name
+            }
+            val crumb = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(if (stackIndex == stack.lastIndex) Color.WHITE else Color.LTGRAY)
+                background = GradientDrawable().apply {
+                    setColor(if (stackIndex == stack.lastIndex) Color.rgb(180, 35, 43) else Color.rgb(52, 52, 58))
+                    cornerRadius = dp(9).toFloat()
+                }
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    while (stack.size > stackIndex + 1) stack.removeAt(stack.lastIndex)
+                    selected.clear()
+                    searchQuery = ""
+                    show()
+                    invalidateOptionsMenu()
+                }
+            }
+            breadcrumb.addView(crumb)
+        }
     }
 
     /** Фильтрует текущую папку локально: поиск не отправляет имена файлов в сеть. */
     private fun applyFilter() {
         val q = searchQuery.trim()
-        items = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        val searched = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        val filtered = searched.filter { n ->
+            when (typeFilter) {
+                1 -> n.isFolder
+                2 -> !n.isFolder && kindOf(n.name) == Kind.IMAGE
+                3 -> !n.isFolder && kindOf(n.name) == Kind.VIDEO
+                4 -> !n.isFolder && kindOf(n.name) == Kind.AUDIO
+                5 -> !n.isFolder && (kindOf(n.name) == Kind.PDF || kindOf(n.name) == Kind.TEXT)
+                else -> true
+            }
+        }
+        val sorted = when (sortMode) {
+            2 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.size }))
+            3 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.ts }))
+            4 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { extOf(it.name) }, { it.name.lowercase() }))
+            else -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
+        }
+        items = if (sortDescending) {
+            sorted.filter { it.isFolder }.asReversed() + sorted.filterNot { it.isFolder }.asReversed()
+        } else sorted
         adapter.notifyDataSetChanged()
-        empty.text = if (folderItems.isEmpty()) "Здесь пусто" else "Ничего не найдено"
+        title = if (selected.isEmpty()) (current()?.name ?: "MEGA Lite") else "Выбрано: ${selected.size}"
+        empty.text = if (folderItems.isEmpty()) "Папка пуста\nНажмите +, чтобы загрузить файлы" else "Ничего не найдено\nИзмените запрос поиска"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        updateSelectionActions()
+    }
+
+    private fun updateSelectionActions() {
+        uploadButton.visibility = if (selected.isNotEmpty()) View.GONE else View.VISIBLE
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (stack.size > 1) {
+        if (selected.isNotEmpty()) {
+            selected.clear()
+            applyFilter()
+            invalidateOptionsMenu()
+        } else if (searchQuery.isNotEmpty()) {
+            searchQuery = ""
+            applyFilter()
+        } else if (stack.size > 1) {
             stack.removeAt(stack.size - 1)
             show()
         } else {
@@ -211,10 +455,71 @@ class BrowserActivity : BaseActivity() {
         }
     }
 
+    private fun toggleSelected(n: Node) {
+        if (!selected.add(n.handle)) selected.remove(n.handle)
+        applyFilter()
+        invalidateOptionsMenu()
+    }
+
+    private fun handleItemTap(n: Node, anchor: View) {
+        if (selected.isNotEmpty()) {
+            toggleSelected(n)
+            if (selected.isNotEmpty()) showSelectionPopup(anchor)
+        } else onItem(n)
+    }
+
+    /** Показывает контекстное всплывающее меню рядом с выделенной карточкой. */
+    private fun showSelectionPopup(anchor: View) {
+        if (selected.isEmpty()) return
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isEmpty()) return
+        val popup = PopupMenu(this, anchor)
+        if (chosen.size == 1) {
+            val node = chosen.first()
+            popup.menu.add(0, 1, 0, if (node.isFolder) "Открыть папку" else "Открыть файл")
+            if (!node.isFolder) {
+                popup.menu.add(0, 2, 1, "Сохранить на устройство")
+                popup.menu.add(0, 3, 2, "Получить ссылку")
+            }
+            popup.menu.add(0, 4, 3, "Переименовать")
+            popup.menu.add(0, 5, 4, "Переместить")
+            popup.menu.add(0, 6, 5, "Копировать")
+            popup.menu.add(0, 7, 6, if (Repo.isInTrash(node)) "Удалить навсегда" else "В корзину")
+            popup.menu.add(0, 8, 7, "Сведения")
+        } else {
+            popup.menu.add(0, 5, 0, "Переместить (${chosen.size})")
+            popup.menu.add(0, 6, 1, "Копировать (${chosen.size})")
+            popup.menu.add(0, 7, 2, "В корзину (${chosen.size})")
+        }
+        popup.menu.add(0, 9, 10, "Снять выделение")
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> onItem(chosen.first())
+                2 -> pickSaveLocation(chosen.first())
+                3 -> shareLink(chosen.first())
+                4 -> rename(chosen.first())
+                5 -> moveOrCopySelected(false)
+                6 -> moveOrCopySelected(true)
+                7 -> if (chosen.size == 1) delete(chosen.first()) else deleteSelected()
+                8 -> showDetails(chosen.first())
+                9 -> {
+                    selected.clear()
+                    applyFilter()
+                    invalidateOptionsMenu()
+                }
+            }
+            true
+        }
+        popup.show()
+    }
+
     private fun onItem(n: Node) {
         if (n.isFolder) {
             stack.add(n.handle)
+            selected.clear()
+            searchQuery = ""
             show()
+            invalidateOptionsMenu()
         } else {
             startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle).putExtra("token", Repo.intentToken))
         }
@@ -253,12 +558,30 @@ class BrowserActivity : BaseActivity() {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
-        menu.add(0, 6, 5, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 8, 6, "Сортировка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 9, 7, "Вид: список / сетка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 10, 8, "История передач").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 11, 9, "Выбрать все").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 16, 13, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 15, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
+        val sortNames = arrayOf("Имя", "Размер", "Дата", "Тип")
+        val sortLabel = sortNames.getOrElse(sortMode.coerceIn(0, 3)) { "Имя" }
+        menu.findItem(8)?.title = "Сортировка: $sortLabel ${if (sortDescending) "↓" else "↑"}"
+        menu.findItem(9)?.title = if (gridMode) "Вид: список" else "Вид: сетка"
+        menu.findItem(16)?.title = when (typeFilter) {
+            1 -> "Фильтр: папки"
+            2 -> "Фильтр: изображения"
+            3 -> "Фильтр: видео"
+            4 -> "Фильтр: аудио"
+            5 -> "Фильтр: документы"
+            else -> "Фильтр по типу"
+        }
+        menu.findItem(11)?.isVisible = selected.isEmpty()
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -268,6 +591,11 @@ class BrowserActivity : BaseActivity() {
             2 -> newFolder()
             3 -> openLink()
             5 -> toggleLock()
+            8 -> chooseSort()
+            9 -> { gridMode = !gridMode; list.visibility = if (gridMode) View.GONE else View.VISIBLE; grid.visibility = if (gridMode) View.VISIBLE else View.GONE }
+            10 -> showTransfers()
+            11 -> { selected.addAll(items.map { it.handle }); applyFilter(); invalidateOptionsMenu() }
+            16 -> chooseTypeFilter()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()
@@ -275,6 +603,123 @@ class BrowserActivity : BaseActivity() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    private fun chooseTypeFilter() {
+        val labels = arrayOf("Все файлы", "Папки", "Изображения", "Видео", "Аудио", "Документы")
+        AlertDialog.Builder(this).setTitle("Показать")
+            .setSingleChoiceItems(labels, typeFilter) { dialog, which ->
+                typeFilter = which
+                dialog.dismiss()
+                applyFilter()
+            }.setNegativeButton("Сбросить") { dialog, _ ->
+                typeFilter = 0
+                dialog.dismiss()
+                applyFilter()
+                invalidateOptionsMenu()
+            }.showSecure()
+    }
+
+    private fun chooseSort() {
+        val labels = arrayOf("По имени", "По размеру", "По дате изменения", "По типу")
+        AlertDialog.Builder(this).setTitle("Сортировка")
+            .setSingleChoiceItems(labels, sortMode.coerceIn(0, 3)) { d, which ->
+                sortMode = which
+                d.dismiss()
+                applyFilter()
+                invalidateOptionsMenu()
+            }
+            .setNeutralButton(if (sortDescending) "По убыванию ↓" else "По возрастанию ↑") { _, _ ->
+                sortDescending = !sortDescending
+                applyFilter()
+                invalidateOptionsMenu()
+                chooseSort()
+            }
+            .setNegativeButton("Готово", null).showSecure()
+    }
+
+    private fun moveOrCopySelected(copy: Boolean) {
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isNotEmpty()) chooseDestination(chosen, copy, current())
+    }
+
+    private fun chooseDestination(nodes: List<Node>, copy: Boolean, start: Node?) {
+        val folder = start ?: Repo.root ?: return
+        val folders = Repo.children(folder).filter { it.isFolder && it.type != 4 && nodes.none { n -> n.handle == it.handle } }
+        val labels = (listOf("Выбрать эту папку: ${folder.name}") + folders.map { it.name }).toTypedArray()
+        AlertDialog.Builder(this).setTitle(if (copy) "Копировать в…" else "Переместить в…")
+            .setItems(labels) { _, which ->
+                if (which == 0) {
+                    if (nodes.any { it.handle == folder.handle || (it.isFolder && isDescendant(folder, it)) }) {
+                        toast("Нельзя поместить папку внутрь самой себя")
+                        return@setItems
+                    }
+                    mutate {
+                        val session = Repo.session ?: throw IllegalStateException("Нет сессии")
+                        nodes.forEach { n -> if (copy) Repo.api.copyNode(session, n, folder) else Repo.api.moveNode(n, folder) }
+                    }
+                    selected.clear()
+                    invalidateOptionsMenu()
+                } else chooseDestination(nodes, copy, folders[which - 1])
+            }.setNegativeButton("Отмена", null).showSecure()
+    }
+
+    private fun isDescendant(folder: Node, ancestor: Node): Boolean {
+        var parent = folder.parent
+        var guard = 0
+        while (parent.isNotEmpty() && guard++ < 1000) {
+            if (parent == ancestor.handle) return true
+            parent = Repo.node(parent)?.parent.orEmpty()
+        }
+        return false
+    }
+
+    private fun deleteSelected() {
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isEmpty()) return
+        confirm("Удалить выбранное?", "Элементов: ${chosen.size}. Переместить в корзину?") {
+            mutate {
+                val trash = Repo.trash ?: throw IllegalStateException("Корзина недоступна")
+                chosen.forEach { Repo.api.moveToTrash(it, trash) }
+            }
+            selected.clear()
+            invalidateOptionsMenu()
+        }
+    }
+
+    private fun showTransfers() {
+        val history = synchronized(transferHistory) { transferHistory.takeLast(30).toList() }
+        AlertDialog.Builder(this).setTitle("История передач")
+            .setMessage(if (history.isEmpty()) "Передач пока нет" else history.joinToString("\n"))
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Очистить") { _, _ -> synchronized(transferHistory) { transferHistory.clear() } }
+            .showSecure()
+    }
+
+    private fun recordTransfer(message: String) {
+        val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date())
+        synchronized(transferHistory) {
+            transferHistory.add("$stamp — $message")
+            while (transferHistory.size > 100) transferHistory.removeAt(0)
+        }
+    }
+
+    private fun fileGlyph(name: String): String = when (kindOf(name)) {
+        Kind.IMAGE -> "🖼"
+        Kind.VIDEO -> "🎬"
+        Kind.AUDIO -> "♫"
+        Kind.PDF -> "📕"
+        Kind.TEXT -> "📄"
+        Kind.OTHER -> "📦"
+    }
+
+    private fun fileKindLabel(name: String): String = when (kindOf(name)) {
+        Kind.IMAGE -> "Изображение"
+        Kind.VIDEO -> "Видео"
+        Kind.AUDIO -> "Аудио"
+        Kind.PDF -> "PDF-документ"
+        Kind.TEXT -> "Текстовый документ"
+        Kind.OTHER -> extOf(name).uppercase().ifBlank { "Файл" }
     }
 
     private fun toggleLock() {
@@ -291,26 +736,18 @@ class BrowserActivity : BaseActivity() {
 
     // ---------- Действия над файлами ----------
 
-    private fun actionsFor(n: Node) {
-        if (n.type == 2 || n.type == 4) return
-        val labels = ArrayList<String>()
-        val acts = ArrayList<() -> Unit>()
-        if (!n.isFolder) {
-            labels.add("Открыть")
-            acts.add { onItem(n) }
-            labels.add("Сохранить на устройство")
-            acts.add { pickSaveLocation(n) }
-            labels.add("Получить ссылку")
-            acts.add { shareLink(n) }
+    private fun showDetails(n: Node) {
+        val kind = if (n.isFolder) "Папка" else fileKindLabel(n.name)
+        val parent = Repo.node(n.parent)?.name ?: "—"
+        val details = buildString {
+            append("Тип: ").append(kind)
+            if (!n.isFolder) append("\nРазмер: ").append(formatSize(n.size))
+            append("\nИзменено: ").append(formatDate(n.ts).ifBlank { "неизвестно" })
+            append("\nРасположение: ").append(parent)
+            append("\nИдентификатор: ").append(n.handle)
         }
-        labels.add("Переименовать")
-        acts.add { rename(n) }
-        labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
-        acts.add { delete(n) }
-        AlertDialog.Builder(this)
-            .setTitle(n.name)
-            .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
-            .showSecure()
+        AlertDialog.Builder(this).setTitle(n.name).setMessage(details)
+            .setPositiveButton("Закрыть", null).showSecure()
     }
 
     private fun confirm(title: String, msg: String, ok: () -> Unit) {
@@ -357,7 +794,11 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun rename(n: Node) {
-        ask("Переименовать", n.name) { name -> mutate { Repo.api.rename(Repo.session!!, n, name) } }
+        ask("Переименовать", n.name) { name ->
+            selected.clear()
+            invalidateOptionsMenu()
+            mutate { Repo.api.rename(Repo.session!!, n, name) }
+        }
     }
 
     private fun delete(n: Node) {
@@ -466,7 +907,8 @@ class BrowserActivity : BaseActivity() {
     private fun uploadAll(uris: List<Uri>, target: Node) {
         val s = Repo.session ?: return
         var job: Job? = null
-        val dlg = TransferDialog(this, "Загрузка") { job?.cancel() }
+        val gate = TransferGate()
+        val dlg = TransferDialog(this, "Загрузка", gate) { job?.cancel() }
         job = scope.launch {
             try {
                 for (uri in uris) {
@@ -476,18 +918,22 @@ class BrowserActivity : BaseActivity() {
                         try {
                             val ins = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Не удалось открыть файл")
                             ins.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } }
-                            Repo.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                            Repo.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { gate.check { ensureActive() } })
                         } finally {
                             tmp.delete()
                         }
                     }
                 }
+                recordTransfer("Загрузка: ${uris.size} файл(ов) — завершено")
                 toast("Загрузка завершена")
             } catch (e: CancellationException) {
+                recordTransfer("Загрузка — отменена")
                 toast("Загрузка отменена")
             } catch (e: MegaException) {
+                recordTransfer("Загрузка — ошибка: ${e.message ?: e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                recordTransfer("Загрузка — ошибка: ${e.message ?: "сеть"}")
                 toast("Ошибка загрузки: ${e.message ?: "сеть"}")
             } finally {
                 dlg.dismiss()
@@ -498,28 +944,33 @@ class BrowserActivity : BaseActivity() {
 
     private fun saveTo(n: Node, uri: Uri) {
         var job: Job? = null
-        val dlg = TransferDialog(this, n.name) { job?.cancel() }
+        val gate = TransferGate()
+        val dlg = TransferDialog(this, n.name, gate) { job?.cancel() }
         job = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     val src = Repo.api.sourceForNode(n)
                     val tmp = File(cacheDir, "dl_${System.nanoTime()}")
                     try {
-                        Repo.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                        Repo.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { gate.check { ensureActive() } })
                         val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Не удалось записать файл")
                         out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
                     } finally {
                         tmp.delete()
                     }
                 }
+                recordTransfer("Скачивание: ${n.name} — завершено")
                 toast("Файл сохранён")
             } catch (e: CancellationException) {
+                recordTransfer("Скачивание: ${n.name} — отменено")
                 toast("Скачивание отменено")
             } catch (e: SecurityException) {
                 toast(e.message ?: "Ошибка проверки файла")
             } catch (e: MegaException) {
+                recordTransfer("Скачивание: ${n.name} — ошибка: ${e.message ?: e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                recordTransfer("Скачивание: ${n.name} — ошибка: ${e.message ?: "сеть"}")
                 toast("Ошибка скачивания: ${e.message ?: "сеть"}")
             } finally {
                 dlg.dismiss()
@@ -530,5 +981,6 @@ class BrowserActivity : BaseActivity() {
     companion object {
         const val REQ_UPLOAD = 11
         const val REQ_SAVE = 12
+        private val transferHistory = ArrayList<String>()
     }
 }

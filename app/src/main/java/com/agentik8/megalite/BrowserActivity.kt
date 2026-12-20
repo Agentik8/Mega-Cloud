@@ -68,7 +68,7 @@ class BrowserActivity : BaseActivity() {
                 })
             }
             val n = items[position]
-            (v.getChildAt(0) as TextView).text = (if (n.isFolder) "\uD83D\uDCC1  " else "\uD83D\uDCC4  ") + n.name
+            (v.getChildAt(0) as TextView).text = (if (selected.contains(n.handle)) "☑ " else "□ ") + (if (n.isFolder) "\uD83D\uDCC1  " else "\uD83D\uDCC4  ") + n.name
             (v.getChildAt(1) as TextView).text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
             return v
         }
@@ -329,6 +329,72 @@ class BrowserActivity : BaseActivity() {
         return true
     }
 
+    private fun chooseSort() {
+        val labels = arrayOf("По имени", "По размеру", "По дате изменения", "По типу")
+        AlertDialog.Builder(this).setTitle("Сортировка")
+            .setSingleChoiceItems(labels, (sortMode - 1).coerceIn(0, 3)) { d, which ->
+                sortMode = which + 1
+                d.dismiss()
+                applyFilter()
+            }.setNegativeButton("Отмена", null).showSecure()
+    }
+
+    private fun moveOrCopySelected(copy: Boolean) {
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isNotEmpty()) chooseDestination(chosen, copy, current())
+    }
+
+    private fun chooseDestination(nodes: List<Node>, copy: Boolean, start: Node?) {
+        val folder = start ?: Repo.root ?: return
+        val folders = Repo.children(folder).filter { it.isFolder && it.type != 4 && nodes.none { n -> n.handle == it.handle } }
+        val labels = (listOf("Выбрать эту папку: ${folder.name}") + folders.map { it.name }).toTypedArray()
+        AlertDialog.Builder(this).setTitle(if (copy) "Копировать в…" else "Переместить в…")
+            .setItems(labels) { _, which ->
+                if (which == 0) {
+                    if (nodes.any { it.handle == folder.handle || (it.isFolder && isDescendant(folder, it)) }) {
+                        toast("Нельзя поместить папку внутрь самой себя")
+                        return@setItems
+                    }
+                    mutate {
+                        val session = Repo.session ?: throw IllegalStateException("Нет сессии")
+                        nodes.forEach { n -> if (copy) Repo.api.copyNode(session, n, folder) else Repo.api.moveNode(n, folder) }
+                    }
+                    selected.clear()
+                    invalidateOptionsMenu()
+                } else chooseDestination(nodes, copy, folders[which - 1])
+            }.setNegativeButton("Отмена", null).showSecure()
+    }
+
+    private fun isDescendant(folder: Node, ancestor: Node): Boolean {
+        var parent = folder.parent
+        var guard = 0
+        while (parent.isNotEmpty() && guard++ < 1000) {
+            if (parent == ancestor.handle) return true
+            parent = Repo.node(parent)?.parent.orEmpty()
+        }
+        return false
+    }
+
+    private fun deleteSelected() {
+        val chosen = selected.mapNotNull { Repo.node(it) }.filter { it.type != 2 && it.type != 4 }
+        if (chosen.isEmpty()) return
+        confirm("Удалить выбранное?", "Элементов: ${chosen.size}. Переместить в корзину?") {
+            mutate {
+                val trash = Repo.trash ?: throw IllegalStateException("Корзина недоступна")
+                chosen.forEach { Repo.api.moveToTrash(it, trash) }
+            }
+            selected.clear()
+            invalidateOptionsMenu()
+        }
+    }
+
+    private fun showTransfers() {
+        val history = transferHistory.takeLast(30)
+        AlertDialog.Builder(this).setTitle("История передач")
+            .setMessage(if (history.isEmpty()) "Передач пока нет" else history.joinToString("\n"))
+            .setPositiveButton("Закрыть", null).showSecure()
+    }
+
     private fun toggleLock() {
         if (AppLock.enabled(this)) {
             AppLock.setEnabled(this, false)
@@ -538,8 +604,10 @@ class BrowserActivity : BaseActivity() {
                         }
                     }
                 }
+                transferHistory.add("Загрузка: ${uris.size} файл(ов) — завершено")
                 toast("Загрузка завершена")
             } catch (e: CancellationException) {
+                transferHistory.add("Загрузка — отменена")
                 toast("Загрузка отменена")
             } catch (e: MegaException) {
                 toast(e.message ?: "Ошибка")
@@ -568,8 +636,10 @@ class BrowserActivity : BaseActivity() {
                         tmp.delete()
                     }
                 }
+                transferHistory.add("Скачивание: ${n.name} — завершено")
                 toast("Файл сохранён")
             } catch (e: CancellationException) {
+                transferHistory.add("Скачивание — отменено")
                 toast("Скачивание отменено")
             } catch (e: SecurityException) {
                 toast(e.message ?: "Ошибка проверки файла")
@@ -586,5 +656,6 @@ class BrowserActivity : BaseActivity() {
     companion object {
         const val REQ_UPLOAD = 11
         const val REQ_SAVE = 12
+        private val transferHistory = ArrayList<String>()
     }
 }

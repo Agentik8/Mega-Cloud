@@ -246,15 +246,18 @@ class MegaApi {
 
     private fun thumbnailAttribute(n: Node): FileAttribute? {
         if (n.isFolder || n.fileAttributes.isBlank()) return null
-        // MEGA "fa": <nodeHandle>:<type>*<attributeHandle>, entries separated by "/".
-        val pattern = Regex(Regex.escape(n.handle) + ":(0|1)\\*([^/]+)")
-        val matches = pattern.findAll(n.fileAttributes).toList()
-        val match = matches.firstOrNull { it.groupValues[1] == "0" }
-            ?: matches.firstOrNull { it.groupValues[1] == "1" }
+        // Accept both node-qualified fa entries and legacy type-prefixed entries.
+        // A node-qualified entry is preferred to avoid selecting another node attribute.
+        val qualified = Regex(Regex.escape(n.handle) + ":(0|1)\\*([^/]+)")
+            .findAll(n.fileAttributes).toList()
+        val candidates = if (qualified.isNotEmpty()) qualified else {
+            Regex("""(?:^|/)(0|1)\\*([^/]+)""").findAll(n.fileAttributes).toList()
+        }
+        val match = candidates.firstOrNull { it.groupValues[1] == "0" }
+            ?: candidates.firstOrNull { it.groupValues[1] == "1" }
             ?: return null
         return FileAttribute(match.groupValues[1].toInt(), match.groupValues[2])
     }
-
     fun hasThumbnail(n: Node): Boolean = thumbnailAttribute(n) != null
 
     /** Fetches only MEGA file attributes; original media is never downloaded. */

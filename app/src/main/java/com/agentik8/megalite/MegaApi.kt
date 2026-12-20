@@ -381,6 +381,21 @@ class MegaApi {
         )
     }
 
+    fun moveNode(n: Node, destination: Node) {
+        if (n.handle == destination.handle) throw IllegalArgumentException("Папка не может быть собственным назначением")
+        call(JSONObject().put("a", "m").put("n", n.handle).put("t", destination.handle))
+    }
+
+    /** Создаёт копию узла в том же аккаунте, сохраняя исходные зашифрованные атрибуты и ключ. */
+    fun copyNode(s: Session, n: Node, destination: Node) {
+        val copied = JSONObject()
+            .put("h", n.handle)
+            .put("t", n.type)
+            .put("a", Crypto.encryptAttr(n.name, n.aesKey))
+            .put("k", Crypto.b64(Crypto.ecb(s.masterKey, n.rawKey, true)))
+        call(JSONObject().put("a", "p").put("t", destination.handle).put("n", JSONArray().put(copied)))
+    }
+
     fun moveToTrash(n: Node, trash: Node) {
         call(JSONObject().put("a", "m").put("n", n.handle).put("t", trash.handle))
     }

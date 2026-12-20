@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -17,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.GridView
+import android.widget.ImageView
 import android.widget.HorizontalScrollView
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import android.util.LruCache
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -57,6 +61,10 @@ class BrowserActivity : BaseActivity() {
     private lateinit var storageProgress: ProgressBar
     private lateinit var selectionBar: LinearLayout
     private lateinit var uploadButton: TextView
+    private val thumbnailCache = object : LruCache<String, android.graphics.Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+    private val thumbnailJobs = HashMap<String, Job>()
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
@@ -65,19 +73,46 @@ class BrowserActivity : BaseActivity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val ctx = this@BrowserActivity
             val v = convertView as? LinearLayout ?: LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(12), dp(16), dp(12))
-                addView(TextView(ctx).apply { textSize = 16f })
-                addView(TextView(ctx).apply {
-                    textSize = 12f
-                    setTextColor(Color.GRAY)
+                addView(ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(28, 28, 32))
+                        cornerRadius = dp(8).toFloat()
+                    }
+                }, LinearLayout.LayoutParams(dp(64), dp(64)))
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(TextView(ctx).apply { textSize = 16f })
+                    addView(TextView(ctx).apply {
+                        textSize = 12f
+                        setTextColor(Color.GRAY)
+                    })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(12)
                 })
             }
             val n = items[position]
-            val titleView = v.getChildAt(0) as TextView
-            val metaView = v.getChildAt(1) as TextView
             val inGrid = parent is GridView
+            val thumbView = v.getChildAt(0) as ImageView
+            val textBox = v.getChildAt(1) as LinearLayout
+            val titleView = textBox.getChildAt(0) as TextView
+            val metaView = textBox.getChildAt(1) as TextView
+            v.orientation = if (inGrid) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             v.gravity = if (inGrid) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            thumbView.layoutParams = if (inGrid) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(82)).apply { bottomMargin = dp(8) }
+            } else {
+                LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) }
+            }
+            textBox.layoutParams = if (inGrid) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            } else {
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
             v.minimumHeight = dp(if (inGrid) 116 else 72)
             v.setPadding(dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12), dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12))
             v.background = GradientDrawable().apply {
@@ -105,6 +140,7 @@ class BrowserActivity : BaseActivity() {
             titleView.text = (if (selected.contains(n.handle)) "☑ " else "") + (if (n.isFolder) "📁 " else fileGlyph(n.name) + " ") + n.name
             metaView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
             metaView.text = if (n.isFolder) "Папка" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+            bindThumbnail(n, thumbView)
             return v
         }
     }
@@ -256,6 +292,79 @@ class BrowserActivity : BaseActivity() {
         }
         setContentView(swipeRefresh)
         reload()
+    }
+
+    /** Загружает миниатюры только для небольших медиафайлов; загрузка и расшифровка идут в фоне. */
+    private fun bindThumbnail(node: Node, view: ImageView) {
+        val supported = !node.isFolder && (
+            (kindOf(node.name) == Kind.IMAGE && node.size in 1..(20L * 1024 * 1024)) ||
+            (kindOf(node.name) == Kind.VIDEO && node.size in 1..(12L * 1024 * 1024))
+        )
+        view.tag = node.handle
+        view.setImageDrawable(null)
+        view.visibility = if (supported) View.VISIBLE else View.INVISIBLE
+        if (!supported) return
+        thumbnailCache.get(node.handle)?.let {
+            view.setImageBitmap(it)
+            return
+        }
+        if (thumbnailJobs.containsKey(node.handle)) return
+        thumbnailJobs[node.handle] = scope.launch {
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    val source = Repo.api.sourceForNode(node)
+                    val temp = File(cacheDir, "thumb_${node.handle}")
+                    try {
+                        Repo.api.downloadToFile(source, temp, { _, _ -> }, { ensureActive() })
+                        createMediaThumbnail(temp, kindOf(node.name))
+                    } finally {
+                        temp.delete()
+                    }
+                }
+                if (bitmap != null) {
+                    thumbnailCache.put(node.handle, bitmap)
+                    adapter.notifyDataSetChanged()
+                }
+            } catch (_: Exception) {
+                // Недоступная миниатюра не должна мешать просмотру списка.
+            } finally {
+                thumbnailJobs.remove(node.handle)
+            }
+        }
+    }
+
+    private fun createMediaThumbnail(file: File, kind: Kind): android.graphics.Bitmap? {
+        return if (kind == Kind.IMAGE) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 360) sample *= 2
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val rotation = try {
+                when (androidx.exifinterface.media.ExifInterface(file.absolutePath).getAttributeInt(
+                    androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                    androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+                )) {
+                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (_: Exception) { 0f }
+            if (rotation == 0f) bitmap else android.graphics.Bitmap.createBitmap(
+                bitmap, 0, 0, bitmap.width, bitmap.height,
+                android.graphics.Matrix().apply { postRotate(rotation) }, true
+            ).also { if (it !== bitmap) bitmap.recycle() }
+        } else {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } finally {
+                retriever.release()
+            }
+        }
     }
 
     private fun goToLogin() {

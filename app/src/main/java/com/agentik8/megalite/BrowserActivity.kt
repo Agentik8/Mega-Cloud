@@ -16,6 +16,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.GridView
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -40,7 +41,11 @@ class BrowserActivity : BaseActivity() {
     private var folderItems: List<Node> = emptyList()
     private var searchQuery: String = ""
     private var pendingSave: Node? = null
+    private val selected = LinkedHashSet<String>()
+    private var sortMode = 0
+    private var gridMode = false
     private lateinit var list: ListView
+    private lateinit var grid: GridView
     private lateinit var empty: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var swipeRefresh: SwipeRefreshLayout
@@ -80,10 +85,20 @@ class BrowserActivity : BaseActivity() {
         list.setPadding(0, 0, 0, dp(80))
         list.clipToPadding = false
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> onItem(items[pos]) }
-        list.setOnItemLongClickListener { _, _, pos, _ ->
-            actionsFor(items[pos])
-            true
+        list.setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
+        list.setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
+        grid = GridView(this).apply {
+            numColumns = GridView.AUTO_FIT
+            columnWidth = dp(112)
+            horizontalSpacing = dp(8)
+            verticalSpacing = dp(8)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            setPadding(dp(8), 0, dp(8), dp(80))
+            clipToPadding = false
+            adapter = this@BrowserActivity.adapter
+            visibility = View.GONE
+            setOnItemClickListener { _, _, pos, _ -> handleItemTap(items[pos]) }
+            setOnItemLongClickListener { _, _, pos, _ -> toggleSelected(items[pos]); true }
         }
         empty = TextView(this).apply {
             text = "Здесь пусто"
@@ -103,6 +118,7 @@ class BrowserActivity : BaseActivity() {
         }
         val frame = FrameLayout(this)
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         val uploadButton = TextView(this).apply {
@@ -194,7 +210,14 @@ class BrowserActivity : BaseActivity() {
     /** Фильтрует текущую папку локально: поиск не отправляет имена файлов в сеть. */
     private fun applyFilter() {
         val q = searchQuery.trim()
-        items = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        val filtered = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        items = when (sortMode) {
+            1 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
+            2 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { -it.size }))
+            3 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { -it.ts }))
+            4 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { extOf(it.name) }, { it.name.lowercase() }))
+            else -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
+        }
         adapter.notifyDataSetChanged()
         empty.text = if (folderItems.isEmpty()) "Здесь пусто" else "Ничего не найдено"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -209,6 +232,16 @@ class BrowserActivity : BaseActivity() {
             @Suppress("DEPRECATION")
             super.onBackPressed()
         }
+    }
+
+    private fun toggleSelected(n: Node) {
+        if (!selected.add(n.handle)) selected.remove(n.handle)
+        applyFilter()
+        invalidateOptionsMenu()
+    }
+
+    private fun handleItemTap(n: Node) {
+        if (selected.isNotEmpty()) toggleSelected(n) else onItem(n)
     }
 
     private fun onItem(n: Node) {
@@ -253,12 +286,24 @@ class BrowserActivity : BaseActivity() {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
-        menu.add(0, 6, 5, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 8, 6, "Сортировка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 9, 7, "Вид: список / сетка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 10, 8, "История передач").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 11, 9, "Выбрать все").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 12, 10, "Переместить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 13, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
+        val hasSelection = selected.isNotEmpty()
+        menu.findItem(11)?.isVisible = !hasSelection
+        menu.findItem(12)?.isVisible = hasSelection
+        menu.findItem(13)?.isVisible = hasSelection
+        menu.findItem(14)?.isVisible = hasSelection
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -268,6 +313,13 @@ class BrowserActivity : BaseActivity() {
             2 -> newFolder()
             3 -> openLink()
             5 -> toggleLock()
+            8 -> chooseSort()
+            9 -> { gridMode = !gridMode; list.visibility = if (gridMode) View.GONE else View.VISIBLE; grid.visibility = if (gridMode) View.VISIBLE else View.GONE }
+            10 -> showTransfers()
+            11 -> { selected.clear(); selected.addAll(items.map { it.handle }); applyFilter(); invalidateOptionsMenu() }
+            12 -> moveOrCopySelected(false)
+            13 -> moveOrCopySelected(true)
+            14 -> deleteSelected()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()
@@ -303,6 +355,10 @@ class BrowserActivity : BaseActivity() {
             labels.add("Получить ссылку")
             acts.add { shareLink(n) }
         }
+        labels.add("Переместить")
+        acts.add { chooseDestination(listOf(n), false, current()) }
+        labels.add("Копировать")
+        acts.add { chooseDestination(listOf(n), true, current()) }
         labels.add("Переименовать")
         acts.add { rename(n) }
         labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")

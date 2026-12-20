@@ -57,8 +57,23 @@ open class BaseActivity : Activity() {
     fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
 }
 
-/** Диалог с прогрессом передачи файла и кнопкой отмены. */
-class TransferDialog(private val a: Activity, title: String, onCancel: () -> Unit) {
+/** Кооперативная пауза: передача останавливается на границе очередного блока. */
+class TransferGate {
+    @Volatile private var paused = false
+    @Synchronized fun toggle(): Boolean { paused = !paused; (this as java.lang.Object).notifyAll(); return paused }
+    fun check(checkActive: () -> Unit) {
+        synchronized(this) {
+            while (paused) {
+                checkActive()
+                try { (this as java.lang.Object).wait(250) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); checkActive() }
+            }
+        }
+        checkActive()
+    }
+}
+
+/** Диалог с прогрессом передачи, паузой и отменой. */
+class TransferDialog(private val a: Activity, title: String, private val gate: TransferGate, onCancel: () -> Unit) {
     private val bar = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal)
     private val label = TextView(a)
     private val dialog: Dialog
@@ -78,10 +93,15 @@ class TransferDialog(private val a: Activity, title: String, onCancel: () -> Uni
             .setTitle(title)
             .setView(box)
             .setCancelable(false)
+            .setNeutralButton("Пауза", null)
             .setNegativeButton("Отмена") { _, _ -> onCancel() }
             .create()
         dialog.window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val paused = gate.toggle()
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text = if (paused) "Продолжить" else "Пауза"
+        }
     }
 
     fun update(done: Long, total: Long) {

@@ -5,8 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -34,7 +37,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import android.util.LruCache
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -342,7 +344,7 @@ class BrowserActivity : BaseActivity() {
             while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 360) sample *= 2
             val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
             val rotation = try {
-                when (androidx.exifinterface.media.ExifInterface(file.absolutePath).getAttributeInt(
+                when (ExifInterface(file.absolutePath).getAttributeInt(
                     androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
                     androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
                 )) {

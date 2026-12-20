@@ -72,9 +72,11 @@ class MegaApi {
         var attempt = 0
         var challenges = 0
         var proof: String? = null
+        var diag = ""
+        val reqId = seq.incrementAndGet()
         while (true) {
             val s = sid
-            val url = "https://g.api.mega.co.nz/cs?id=${seq.incrementAndGet()}" + (if (s != null) "&sid=$s" else "")
+            val url = "https://g.api.mega.co.nz/cs?id=$reqId" + (if (s != null) "&sid=$s" else "")
             val conn = open(url)
             var text = ""
             var challenge: String? = null
@@ -96,13 +98,16 @@ class MegaApi {
                 conn.disconnect()
             }
             if (challenge != null) {
-                if (++challenges > 5) throw IOException("Сервер MEGA не принял проверку (402)")
+                if (++challenges > 5) throw IOException("Сервер MEGA не принял проверку (402). $diag")
                 val parts = challenge.split(":")
                 val easiness = parts.getOrNull(1)?.toIntOrNull()
                 if (parts.size != 4 || parts[0] != "1" || easiness == null || easiness !in 0..255) {
                     throw IOException("Неизвестный формат проверки MEGA")
                 }
-                proof = "1:${parts[3]}:" + Hashcash.solve(parts[3], easiness)
+                val t0 = System.currentTimeMillis()
+                val nonce = Hashcash.solve(parts[3], easiness)
+                diag += "[сложность $easiness, решено за ${(System.currentTimeMillis() - t0) / 1000.0} с] "
+                proof = "1:${parts[3]}:$nonce"
                 continue
             }
             val value: Any = if (text.startsWith("[")) JSONArray(text).get(0) else text.toIntOrNull() ?: throw IOException("Некорректный ответ сервера")

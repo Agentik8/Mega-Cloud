@@ -22,7 +22,7 @@ object Hashcash {
         val tok = Crypto.unb64(token)
         if (tok.size != TOKEN_BYTES) throw IOException("Некорректная проверка MEGA")
         val limit = threshold(easiness)
-        val workers = minOf(4, maxOf(1, Runtime.getRuntime().availableProcessors() / 2))
+        val workers = minOf(8, maxOf(1, Runtime.getRuntime().availableProcessors()))
         val stop = AtomicBoolean(false)
         val found = AtomicReference<String?>(null)
         val deadline = System.currentTimeMillis() + TIMEOUT_MS

@@ -242,29 +242,28 @@ class MegaApi {
 
     // ---------- Миниатюры MEGA (file attributes) ----------
 
-    private fun thumbnailAttribute(n: Node): String? {
-        if (n.isFolder) return null
-        // MEGA encodes file attributes as /<type>*<base64-handle>, not <nodeHandle>:<type>*...
-        for (type in listOf(0, 1)) {
-            val match = Regex("""(?:^|/)$type\*([^/]+)""").find(n.fileAttributes)
-            if (match != null) return match.groupValues[1]
-        }
-        return null
+    private data class FileAttribute(val type: Int, val handle: String)
+
+    private fun thumbnailAttribute(n: Node): FileAttribute? {
+        if (n.isFolder || n.fileAttributes.isBlank()) return null
+        // MEGA "fa": <nodeHandle>:<type>*<attributeHandle>, entries separated by "/".
+        val pattern = Regex(Regex.escape(n.handle) + ":(0|1)\\\\*([^/]+)")
+        val matches = pattern.findAll(n.fileAttributes).toList()
+        val match = matches.firstOrNull { it.groupValues[1] == "0" }
+            ?: matches.firstOrNull { it.groupValues[1] == "1" }
+            ?: return null
+        return FileAttribute(match.groupValues[1].toInt(), match.groupValues[2])
     }
 
     fun hasThumbnail(n: Node): Boolean = thumbnailAttribute(n) != null
 
-    /**
-     * Скачивает MEGA thumbnail (type 0), а при его отсутствии — preview (type 1).
-     * Содержимое исходного фото/видео не загружается.
-     */
+    /** Fetches only MEGA file attributes; original media is never downloaded. */
     fun downloadThumbnail(n: Node, dest: File, check: () -> Unit = {}): Boolean {
-        val attrHandle = thumbnailAttribute(n) ?: return false
+        val attribute = thumbnailAttribute(n) ?: return false
+        val attrHandle = attribute.handle
         check()
-        val response = obj(
-            JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2).put("v", 3)
-        )
-        val url = response.getString("p").trimEnd('/') + "/0"
+        val response = obj(JSONObject().put("a", "ufa").put("r", 1).put("fah", attrHandle).put("ssl", 2).put("v", 3))
+        val url = response.getString("p").trimEnd('/') + "/" + attribute.type
         val payload = Crypto.unb64(attrHandle)
         if (payload.size != 8) throw IOException("Некорректный идентификатор file attribute MEGA")
         val conn = open(url)
@@ -273,15 +272,26 @@ class MegaApi {
             conn.doOutput = true
             conn.setFixedLengthStreamingMode(payload.size)
             conn.outputStream.use { it.write(payload) }
-            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            if (conn.responseCode != 200) throw IOException("HTTP " + conn.responseCode)
             check()
-            val data = conn.inputStream.use { it.readBytes() }
+            val data = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    check()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 2 * 1024 * 1024 + 12) throw IOException("Миниатюра MEGA превышает допустимый размер")
+                    out.write(buffer, 0, count)
+                }
+                out.toByteArray()
+            }
             if (data.size < 12) throw IOException("Некорректный ответ миниатюры MEGA")
-            val length = (data[8].toInt() and 0xff) or
-                ((data[9].toInt() and 0xff) shl 8) or
-                ((data[10].toInt() and 0xff) shl 16) or
-                ((data[11].toInt() and 0xff) shl 24)
-            if (length <= 0 || length > 2 * 1024 * 1024 || data.size < 12 + length) {
+            val length = (data[8].toInt() and 0xff) or ((data[9].toInt() and 0xff) shl 8) or
+                ((data[10].toInt() and 0xff) shl 16) or ((data[11].toInt() and 0xff) shl 24)
+            if (length <= 0 || length > 2 * 1024 * 1024 || data.size != 12 + length || length % 16 != 0) {
                 throw IOException("Некорректный размер миниатюры MEGA")
             }
             val encrypted = data.copyOfRange(12, 12 + length)
@@ -296,7 +306,6 @@ class MegaApi {
             conn.disconnect()
         }
     }
-
     // ---------- Скачивание ----------
 
     fun sourceForNode(n: Node): DlSource {

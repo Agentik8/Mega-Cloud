@@ -71,8 +71,18 @@ class BrowserActivity : BaseActivity() {
                 })
             }
             val n = items[position]
-            (v.getChildAt(0) as TextView).text = (if (selected.contains(n.handle)) "☑ " else "□ ") + (if (n.isFolder) "\uD83D\uDCC1  " else "\uD83D\uDCC4  ") + n.name
-            (v.getChildAt(1) as TextView).text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+            val titleView = v.getChildAt(0) as TextView
+            val metaView = v.getChildAt(1) as TextView
+            val inGrid = parent is GridView
+            v.gravity = if (inGrid) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            v.minimumHeight = dp(if (inGrid) 112 else 64)
+            v.setPadding(dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12), dp(if (inGrid) 10 else 16), dp(if (inGrid) 14 else 12))
+            titleView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
+            titleView.textSize = if (inGrid) 14f else 16f
+            titleView.maxLines = if (inGrid) 3 else 2
+            titleView.text = (if (selected.contains(n.handle)) "☑ " else "") + (if (n.isFolder) "📁 " else fileGlyph(n.name) + " ") + n.name
+            metaView.gravity = if (inGrid) Gravity.CENTER else Gravity.START
+            metaView.text = if (n.isFolder) "Папка" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
             return v
         }
     }
@@ -457,10 +467,20 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun showTransfers() {
-        val history = transferHistory.takeLast(30)
+        val history = synchronized(transferHistory) { transferHistory.takeLast(30).toList() }
         AlertDialog.Builder(this).setTitle("История передач")
             .setMessage(if (history.isEmpty()) "Передач пока нет" else history.joinToString("\n"))
-            .setPositiveButton("Закрыть", null).showSecure()
+            .setPositiveButton("Закрыть", null)
+            .setNeutralButton("Очистить") { _, _ -> synchronized(transferHistory) { transferHistory.clear() } }
+            .showSecure()
+    }
+
+    private fun recordTransfer(message: String) {
+        val stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date())
+        synchronized(transferHistory) {
+            transferHistory.add("$stamp — $message")
+            while (transferHistory.size > 100) transferHistory.removeAt(0)
+        }
     }
 
     private fun fileGlyph(name: String): String = when (kindOf(name)) {
@@ -707,14 +727,16 @@ class BrowserActivity : BaseActivity() {
                         }
                     }
                 }
-                transferHistory.add("Загрузка: ${uris.size} файл(ов) — завершено")
+                recordTransfer("Загрузка: ${uris.size} файл(ов) — завершено")
                 toast("Загрузка завершена")
             } catch (e: CancellationException) {
-                transferHistory.add("Загрузка — отменена")
+                recordTransfer("Загрузка — отменена")
                 toast("Загрузка отменена")
             } catch (e: MegaException) {
+                recordTransfer("Загрузка — ошибка: ${e.message ?: e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                recordTransfer("Загрузка — ошибка: ${e.message ?: "сеть"}")
                 toast("Ошибка загрузки: ${e.message ?: "сеть"}")
             } finally {
                 dlg.dismiss()
@@ -740,16 +762,18 @@ class BrowserActivity : BaseActivity() {
                         tmp.delete()
                     }
                 }
-                transferHistory.add("Скачивание: ${n.name} — завершено")
+                recordTransfer("Скачивание: ${n.name} — завершено")
                 toast("Файл сохранён")
             } catch (e: CancellationException) {
-                transferHistory.add("Скачивание — отменено")
+                recordTransfer("Скачивание: ${n.name} — отменено")
                 toast("Скачивание отменено")
             } catch (e: SecurityException) {
                 toast(e.message ?: "Ошибка проверки файла")
             } catch (e: MegaException) {
+                recordTransfer("Скачивание: ${n.name} — ошибка: ${e.message ?: e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                recordTransfer("Скачивание: ${n.name} — ошибка: ${e.message ?: "сеть"}")
                 toast("Ошибка скачивания: ${e.message ?: "сеть"}")
             } finally {
                 dlg.dismiss()

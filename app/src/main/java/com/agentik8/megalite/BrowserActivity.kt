@@ -428,7 +428,8 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 16, 13, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 14, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 17, 14, "Действия с выбранным").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 15, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -452,6 +453,11 @@ class BrowserActivity : BaseActivity() {
         menu.findItem(12)?.isVisible = hasSelection
         menu.findItem(13)?.isVisible = hasSelection
         menu.findItem(14)?.isVisible = hasSelection
+        val singleNode = selected.singleOrNull()?.let { Repo.node(it) }
+        menu.findItem(17)?.apply {
+            isVisible = singleNode != null && singleNode.type != 2 && singleNode.type != 4
+            if (singleNode != null) title = "Действия: ${singleNode.name}"
+        }
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -469,6 +475,9 @@ class BrowserActivity : BaseActivity() {
             13 -> moveOrCopySelected(true)
             14 -> deleteSelected()
             16 -> chooseTypeFilter()
+            17 -> selected.singleOrNull()?.let { handle ->
+                Repo.node(handle)?.let { node -> actionsFor(node) }
+            }
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()

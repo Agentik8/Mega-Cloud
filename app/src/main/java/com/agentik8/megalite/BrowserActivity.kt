@@ -240,14 +240,16 @@ class BrowserActivity : BaseActivity() {
             }
             visibility = View.GONE
             elevation = dp(10).toFloat()
+            addView(selectionAction("Действия") {
+                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { actionsFor(it) } }
+            })
             addView(selectionAction("Переместить") { moveOrCopySelected(false) })
             addView(selectionAction("Копировать") { moveOrCopySelected(true) })
-            addView(selectionAction("Переименовать") {
-                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { rename(it) } }
-            })
             addView(selectionAction("В корзину") { deleteSelected() })
-            addView(selectionAction("Ещё") {
-                selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { actionsFor(it) } }
+            addView(selectionAction("Снять выбор") {
+                selected.clear()
+                applyFilter()
+                invalidateOptionsMenu()
             })
         }
         val selectionScroll = HorizontalScrollView(this).apply {
@@ -486,8 +488,11 @@ class BrowserActivity : BaseActivity() {
         selectionBar.visibility = if (active) View.VISIBLE else View.GONE
         uploadButton.visibility = if (active) View.GONE else View.VISIBLE
         val single = selected.size == 1
-        selectionBar.getChildAt(2)?.visibility = if (single) View.VISIBLE else View.GONE
-        selectionBar.getChildAt(4)?.visibility = if (single) View.VISIBLE else View.GONE
+        selectionBar.getChildAt(0)?.visibility = if (single) View.VISIBLE else View.GONE
+        selectionBar.getChildAt(1)?.visibility = if (single) View.GONE else View.VISIBLE
+        selectionBar.getChildAt(2)?.visibility = if (single) View.GONE else View.VISIBLE
+        selectionBar.getChildAt(3)?.visibility = View.VISIBLE
+        selectionBar.getChildAt(4)?.visibility = View.VISIBLE
         selectionBar.contentDescription = if (single) {
             "Действия для ${Repo.node(selected.first())?.name.orEmpty()}"
         } else {
@@ -750,14 +755,25 @@ class BrowserActivity : BaseActivity() {
         if (n.type == 2 || n.type == 4) return
         val labels = ArrayList<String>()
         val acts = ArrayList<() -> Unit>()
-        if (!n.isFolder) {
-            labels.add("Открыть")
+        if (n.isFolder) {
+            labels.add("Открыть папку")
+            acts.add { onItem(n) }
+        } else {
+            labels.add("Открыть файл")
             acts.add { onItem(n) }
             labels.add("Сохранить на устройство")
             acts.add { pickSaveLocation(n) }
             labels.add("Получить ссылку")
             acts.add { shareLink(n) }
         }
+        labels.add("Переименовать")
+        acts.add { rename(n) }
+        labels.add("Переместить")
+        acts.add { chooseDestination(listOf(n), false, current()) }
+        labels.add("Копировать")
+        acts.add { chooseDestination(listOf(n), true, current()) }
+        labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
+        acts.add { delete(n) }
         labels.add("Сведения")
         acts.add { showDetails(n) }
         AlertDialog.Builder(this)

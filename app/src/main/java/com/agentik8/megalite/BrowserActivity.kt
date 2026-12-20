@@ -45,6 +45,7 @@ class BrowserActivity : BaseActivity() {
     private val selected = LinkedHashSet<String>()
     private var sortMode = 0
     private var sortDescending = false
+    private var typeFilter = 0
     private var gridMode = false
     private lateinit var list: ListView
     private lateinit var grid: GridView
@@ -272,7 +273,17 @@ class BrowserActivity : BaseActivity() {
     /** Фильтрует текущую папку локально: поиск не отправляет имена файлов в сеть. */
     private fun applyFilter() {
         val q = searchQuery.trim()
-        val filtered = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        val searched = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
+        val filtered = searched.filter { n ->
+            when (typeFilter) {
+                1 -> n.isFolder
+                2 -> !n.isFolder && kindOf(n.name) == Kind.IMAGE
+                3 -> !n.isFolder && kindOf(n.name) == Kind.VIDEO
+                4 -> !n.isFolder && kindOf(n.name) == Kind.AUDIO
+                5 -> !n.isFolder && (kindOf(n.name) == Kind.PDF || kindOf(n.name) == Kind.TEXT)
+                else -> true
+            }
+        }
         val sorted = when (sortMode) {
             2 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.size }))
             3 -> filtered.sortedWith(compareBy<Node>({ !it.isFolder }, { it.ts }))
@@ -369,7 +380,8 @@ class BrowserActivity : BaseActivity() {
         menu.add(0, 13, 11, "Копировать выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 14, 12, "Удалить выбранное").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 15, 13, "Порядок сортировки: возрастание / убывание").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 14, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 16, 14, "Фильтр по типу").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 15, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -398,6 +410,7 @@ class BrowserActivity : BaseActivity() {
             13 -> moveOrCopySelected(true)
             14 -> deleteSelected()
             15 -> { sortDescending = !sortDescending; applyFilter(); toast(if (sortDescending) "Порядок: убывание" else "Порядок: возрастание") }
+            16 -> chooseTypeFilter()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()
@@ -405,6 +418,16 @@ class BrowserActivity : BaseActivity() {
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    private fun chooseTypeFilter() {
+        val labels = arrayOf("Все файлы", "Папки", "Изображения", "Видео", "Аудио", "Документы")
+        AlertDialog.Builder(this).setTitle("Показать")
+            .setSingleChoiceItems(labels, typeFilter) { dialog, which ->
+                typeFilter = which
+                dialog.dismiss()
+                applyFilter()
+            }.setNegativeButton("Отмена", null).showSecure()
     }
 
     private fun chooseSort() {

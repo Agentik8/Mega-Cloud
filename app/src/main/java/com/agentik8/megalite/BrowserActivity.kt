@@ -491,7 +491,7 @@ class BrowserActivity : BaseActivity() {
         selectionBar.getChildAt(0)?.visibility = if (single) View.VISIBLE else View.GONE
         selectionBar.getChildAt(1)?.visibility = if (single) View.GONE else View.VISIBLE
         selectionBar.getChildAt(2)?.visibility = if (single) View.GONE else View.VISIBLE
-        selectionBar.getChildAt(3)?.visibility = View.VISIBLE
+        selectionBar.getChildAt(3)?.visibility = if (single) View.GONE else View.VISIBLE
         selectionBar.getChildAt(4)?.visibility = View.VISIBLE
         selectionBar.contentDescription = if (single) {
             "Действия для ${Repo.node(selected.first())?.name.orEmpty()}"

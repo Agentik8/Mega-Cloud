@@ -247,7 +247,7 @@ class MegaApi {
     private fun thumbnailAttribute(n: Node): FileAttribute? {
         if (n.isFolder || n.fileAttributes.isBlank()) return null
         // MEGA "fa": <nodeHandle>:<type>*<attributeHandle>, entries separated by "/".
-        val pattern = Regex(Regex.escape(n.handle) + ":(0|1)\\\\*([^/]+)")
+        val pattern = Regex(Regex.escape(n.handle) + ":(0|1)\\*([^/]+)")
         val matches = pattern.findAll(n.fileAttributes).toList()
         val match = matches.firstOrNull { it.groupValues[1] == "0" }
             ?: matches.firstOrNull { it.groupValues[1] == "1" }

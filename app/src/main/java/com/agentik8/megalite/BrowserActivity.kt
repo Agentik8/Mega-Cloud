@@ -249,11 +249,6 @@ class BrowserActivity : BaseActivity() {
             addView(selectionAction("Ещё") {
                 selected.singleOrNull()?.let { handle -> Repo.node(handle)?.let { actionsFor(it) } }
             })
-            addView(selectionAction("Снять") {
-                selected.clear()
-                applyFilter()
-                invalidateOptionsMenu()
-            })
         }
         val selectionScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false

@@ -588,7 +588,8 @@ class BrowserActivity : BaseActivity() {
     private fun uploadAll(uris: List<Uri>, target: Node) {
         val s = Repo.session ?: return
         var job: Job? = null
-        val dlg = TransferDialog(this, "Загрузка") { job?.cancel() }
+        val gate = TransferGate()
+        val dlg = TransferDialog(this, "Загрузка", gate) { job?.cancel() }
         job = scope.launch {
             try {
                 for (uri in uris) {
@@ -598,7 +599,7 @@ class BrowserActivity : BaseActivity() {
                         try {
                             val ins = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Не удалось открыть файл")
                             ins.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } }
-                            Repo.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                            Repo.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { gate.check { ensureActive() } })
                         } finally {
                             tmp.delete()
                         }
@@ -622,14 +623,15 @@ class BrowserActivity : BaseActivity() {
 
     private fun saveTo(n: Node, uri: Uri) {
         var job: Job? = null
-        val dlg = TransferDialog(this, n.name) { job?.cancel() }
+        val gate = TransferGate()
+        val dlg = TransferDialog(this, n.name, gate) { job?.cancel() }
         job = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     val src = Repo.api.sourceForNode(n)
                     val tmp = File(cacheDir, "dl_${System.nanoTime()}")
                     try {
-                        Repo.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                        Repo.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { gate.check { ensureActive() } })
                         val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Не удалось записать файл")
                         out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
                     } finally {

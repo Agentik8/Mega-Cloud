@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
+import android.widget.SearchView
 import android.widget.TextView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,8 @@ import java.io.FileOutputStream
 class BrowserActivity : BaseActivity() {
     private val stack = ArrayList<String>()
     private var items: List<Node> = emptyList()
+    private var folderItems: List<Node> = emptyList()
+    private var searchQuery: String = ""
     private var pendingSave: Node? = null
     private lateinit var list: ListView
     private lateinit var empty: TextView
@@ -124,9 +127,17 @@ class BrowserActivity : BaseActivity() {
 
     private fun show() {
         val cur = current() ?: return
-        items = Repo.children(cur)
+        folderItems = Repo.children(cur)
         title = cur.name
+        applyFilter()
+    }
+
+    /** Фильтрует текущую папку локально: поиск не отправляет имена файлов в сеть. */
+    private fun applyFilter() {
+        val q = searchQuery.trim()
+        items = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
         adapter.notifyDataSetChanged()
+        empty.text = if (folderItems.isEmpty()) "Здесь пусто" else "Ничего не найдено"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
 
@@ -153,7 +164,28 @@ class BrowserActivity : BaseActivity() {
     // ---------- Меню ----------
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Загрузить файл").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        val searchItem = menu.add(0, 7, 0, "Поиск")
+        val searchView = SearchView(this).apply {
+            queryHint = "Поиск в текущей папке"
+            setIconifiedByDefault(true)
+            setOnQueryTextListener(object : SearchView.OnQueryTextListener {
+                override fun onQueryTextSubmit(query: String?): Boolean {
+                    searchQuery = query.orEmpty()
+                    applyFilter()
+                    clearFocus()
+                    return true
+                }
+
+                override fun onQueryTextChange(newText: String?): Boolean {
+                    searchQuery = newText.orEmpty()
+                    applyFilter()
+                    return true
+                }
+            })
+        }
+        searchItem.actionView = searchView
+        searchItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
+        menu.add(0, 1, 1, "Загрузить файл").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         menu.add(0, 2, 1, "Новая папка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 3, 2, "Открыть ссылку MEGA").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 4, 3, "Обновить").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
@@ -172,6 +204,7 @@ class BrowserActivity : BaseActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
+            7 -> return true
             1 -> pickFiles()
             2 -> newFolder()
             3 -> openLink()

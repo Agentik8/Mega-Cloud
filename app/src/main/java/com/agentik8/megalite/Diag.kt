@@ -27,7 +27,21 @@ object Diag {
         }
     }
 
-    fun log(msg: String) {
+    private val redactions = listOf(
+        Regex("https?://\\S+") to "<адрес>",
+        Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+") to "<email>",
+        Regex("[A-Za-z0-9_-]{16,}") to "<токен>"
+    )
+
+    /** Вырезает из текста адреса, email и длинные ключеподобные строки, чтобы в журнал не попало ничего личного. */
+    fun redact(text: String): String {
+        var t = text
+        for ((rx, rep) in redactions) t = rx.replace(t, rep)
+        return t
+    }
+
+    fun log(raw: String) {
+        val msg = redact(raw)
         val c = app ?: return
         val sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val line = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + " " + msg.take(400)

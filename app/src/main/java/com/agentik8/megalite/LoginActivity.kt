@@ -60,13 +60,15 @@ class LoginActivity : BaseActivity() {
         })
         email = EditText(this).apply {
             hint = "Email"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine()
+            noKeyboardLearning(autofill = true)
         }
         password = EditText(this).apply {
             hint = "Пароль"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine()
+            noKeyboardLearning(autofill = true)
         }
         button = Button(this).apply {
             text = "Войти"
@@ -168,7 +170,8 @@ class LoginActivity : BaseActivity() {
     private fun askMfa() {
         val input = EditText(this).apply {
             hint = "6-значный код"
-            inputType = InputType.TYPE_CLASS_NUMBER
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            noKeyboardLearning()
         }
         AlertDialog.Builder(this)
             .setTitle("Двухфакторная аутентификация")
@@ -176,7 +179,7 @@ class LoginActivity : BaseActivity() {
             .setView(input)
             .setPositiveButton("Продолжить") { _, _ -> doLogin(input.text.toString()) }
             .setNegativeButton("Отмена", null)
-            .show()
+            .showSecure()
     }
 
     private fun openBrowser() {

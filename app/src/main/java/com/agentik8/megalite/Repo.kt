@@ -60,6 +60,8 @@ object SecureStore {
 /** Состояние приложения в памяти: сессия и дерево файлов. */
 object Repo {
     val api = MegaApi()
+    /** Случайный токен процесса: подтверждает, что экран предпросмотра открыт самим приложением. */
+    val intentToken: String = Crypto.b64(Crypto.random(16))
     var session: Session? = null
         private set
     private var all: Map<String, Node> = emptyMap()

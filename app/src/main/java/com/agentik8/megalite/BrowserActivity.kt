@@ -146,7 +146,7 @@ class BrowserActivity : BaseActivity() {
             stack.add(n.handle)
             show()
         } else {
-            startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle))
+            startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle).putExtra("token", Repo.intentToken))
         }
     }
 
@@ -219,13 +219,13 @@ class BrowserActivity : BaseActivity() {
         AlertDialog.Builder(this)
             .setTitle(n.name)
             .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
-            .show()
+            .showSecure()
     }
 
     private fun confirm(title: String, msg: String, ok: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(msg)
             .setPositiveButton("Да") { _, _ -> ok() }
-            .setNegativeButton("Отмена", null).show()
+            .setNegativeButton("Отмена", null).showSecure()
     }
 
     private fun ask(title: String, initial: String, ok: (String) -> Unit) {
@@ -233,13 +233,15 @@ class BrowserActivity : BaseActivity() {
             setText(initial)
             setSelectAllOnFocus(true)
             setSingleLine()
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            noKeyboardLearning()
         }
         AlertDialog.Builder(this).setTitle(title).setView(input)
             .setPositiveButton("OK") { _, _ ->
                 val t = input.text.toString().trim()
                 if (t.isNotEmpty()) ok(t)
             }
-            .setNegativeButton("Отмена", null).show()
+            .setNegativeButton("Отмена", null).showSecure()
     }
 
     /** Выполняет короткую операцию над облаком и обновляет список. */
@@ -285,10 +287,17 @@ class BrowserActivity : BaseActivity() {
                     .setMessage("$link\n\nЛюбой, у кого есть эта ссылка, сможет скачать файл.")
                     .setPositiveButton("Копировать") { _, _ ->
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("MEGA", link))
-                        toast("Ссылка скопирована")
+                        val clip = ClipData.newPlainText("MEGA", link)
+                        clip.description.extras = android.os.PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE", true) // не показывать в предпросмотре буфера
+                        }
+                        cm.setPrimaryClip(clip)
+                        toast("Ссылка скопирована, буфер очистится через минуту")
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            if (android.os.Build.VERSION.SDK_INT >= 28 && cm.primaryClipDescription?.label == "MEGA") cm.clearPrimaryClip()
+                        }, 60_000)
                     }
-                    .setNegativeButton("Закрыть", null).show()
+                    .setNegativeButton("Закрыть", null).showSecure()
             } catch (e: Exception) {
                 toast("Не удалось создать ссылку: ${e.message ?: "ошибка"}")
             }

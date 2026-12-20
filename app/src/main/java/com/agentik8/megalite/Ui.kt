@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -78,6 +80,7 @@ class TransferDialog(private val a: Activity, title: String, onCancel: () -> Uni
             .setCancelable(false)
             .setNegativeButton("Отмена") { _, _ -> onCancel() }
             .create()
+        dialog.window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
     }
 
@@ -133,3 +136,17 @@ fun Activity.hide(v: View) {
 
 fun centerParams(): LinearLayout.LayoutParams =
     LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER }
+
+/** Диалоги — отдельные окна, поэтому запрет скриншотов нужно включать и для них. */
+fun AlertDialog.Builder.showSecure(): AlertDialog {
+    val d = create()
+    d.window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+    d.show()
+    return d
+}
+
+/** Клавиатура не запоминает и не предлагает введённое (персонализированное обучение выключено). */
+fun EditText.noKeyboardLearning(autofill: Boolean = false) {
+    imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    if (!autofill) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+}

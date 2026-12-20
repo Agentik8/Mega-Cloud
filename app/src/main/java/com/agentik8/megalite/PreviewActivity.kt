@@ -75,7 +75,9 @@ class PreviewActivity : BaseActivity() {
 
     private suspend fun load() {
         try {
-            val handle = intent.getStringExtra("handle")
+            // Открытие своего файла по handle допускается только изнутри приложения (внешним программам токен неизвестен)
+            val handle = intent.getStringExtra("handle")?.takeIf { intent.getStringExtra("token") == Repo.intentToken }
+            if (handle == null && intent.dataString == null) throw IOException("Недопустимый запрос")
             val src: DlSource = withContext(Dispatchers.IO) {
                 if (handle != null) {
                     if (!Repo.restore(this@PreviewActivity)) throw IOException("Нужно войти в аккаунт")

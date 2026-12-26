@@ -27,23 +27,28 @@ object Hashcash {
         val found = AtomicReference<String?>(null)
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
 
+        // Один общий буфер только для чтения (12 МБ) на все потоки; у каждого потока свой первый блок с числом n.
+        val area = ByteArray(4 + TOKEN_BYTES * REPEAT)
+        for (i in 0 until REPEAT) System.arraycopy(tok, 0, area, 4 + i * TOKEN_BYTES, TOKEN_BYTES)
+
         val threads = (0 until workers).map { w ->
             thread(start = true) {
                 try {
-                    val buf = ByteArray(4 + TOKEN_BYTES * REPEAT)
-                    for (i in 0 until REPEAT) System.arraycopy(tok, 0, buf, 4 + i * TOKEN_BYTES, TOKEN_BYTES)
+                    val head = area.copyOfRange(0, 64)
                     val md = MessageDigest.getInstance("SHA-256")
                     var n = w.toLong()
                     while (!stop.get() && n <= 0xFFFFFFFFL) {
-                        buf[0] = (n shr 24).toByte()
-                        buf[1] = (n shr 16).toByte()
-                        buf[2] = (n shr 8).toByte()
-                        buf[3] = n.toByte()
-                        val h = md.digest(buf)
+                        head[0] = (n shr 24).toByte()
+                        head[1] = (n shr 16).toByte()
+                        head[2] = (n shr 8).toByte()
+                        head[3] = n.toByte()
+                        md.update(head)
+                        md.update(area, 64, area.size - 64)
+                        val h = md.digest()
                         val first = ((h[0].toLong() and 0xff) shl 24) or ((h[1].toLong() and 0xff) shl 16) or
                             ((h[2].toLong() and 0xff) shl 8) or (h[3].toLong() and 0xff)
                         if (first <= limit) {
-                            found.compareAndSet(null, Crypto.b64(buf.copyOfRange(0, 4)))
+                            found.compareAndSet(null, Crypto.b64(head.copyOfRange(0, 4)))
                             stop.set(true)
                             break
                         }

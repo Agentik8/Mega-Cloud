@@ -5,9 +5,8 @@ import java.math.BigInteger
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
+import javax.crypto.Mac
 import javax.crypto.spec.IvParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Криптография протокола MEGA. Используются только стандартные примитивы платформы (AES, PBKDF2, RSA через BigInteger). */
@@ -87,11 +86,40 @@ object Crypto {
         return b64(cur.copyOfRange(0, 4) + cur.copyOfRange(8, 12))
     }
 
-    /** Новые аккаунты (v2): PBKDF2-HMAC-SHA512. Возвращает (ключ пароля, хэш пользователя). */
+    /**
+     * Новые аккаунты (v2): PBKDF2-HMAC-SHA512, 100 000 итераций, пароль в UTF-8.
+     * Реализовано через HMAC напрямую, чтобы результат не зависел от провайдера Android
+     * (важно для паролей с кириллицей и другими не-ASCII символами).
+     * Возвращает (ключ пароля, хэш пользователя).
+     */
     fun deriveV2(password: String, saltB64: String): Pair<ByteArray, String> {
-        val spec = PBEKeySpec(password.toCharArray(), unb64(saltB64), 100_000, 256)
-        val dk = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
+        val pw = password.toByteArray(Charsets.UTF_8)
+        require(pw.isNotEmpty()) { "Пустой пароль" }
+        val dk = pbkdf2Sha512(pw, unb64(saltB64), 100_000, 32)
         return dk.copyOfRange(0, 16) to b64(dk.copyOfRange(16, 32))
+    }
+
+    private fun pbkdf2Sha512(password: ByteArray, salt: ByteArray, iterations: Int, dkLen: Int): ByteArray {
+        val mac = Mac.getInstance("HmacSHA512")
+        mac.init(SecretKeySpec(password, "HmacSHA512"))
+        val out = ByteArray(dkLen)
+        var generated = 0
+        var block = 1
+        while (generated < dkLen) {
+            mac.update(salt)
+            mac.update(byteArrayOf((block ushr 24).toByte(), (block ushr 16).toByte(), (block ushr 8).toByte(), block.toByte()))
+            var u = mac.doFinal()
+            val t = u.copyOf()
+            for (i in 1 until iterations) {
+                u = mac.doFinal(u)
+                for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
+            }
+            val n = minOf(t.size, dkLen - generated)
+            System.arraycopy(t, 0, out, generated, n)
+            generated += n
+            block++
+        }
+        return out
     }
 
     // ---------- RSA для идентификатора сессии ----------

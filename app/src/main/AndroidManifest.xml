@@ -23,9 +23,15 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".BrowserActivity" android:exported="false" />
+        <activity
+            android:name=".BrowserActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode"
+            android:exported="false" />
 
-        <activity android:name=".PreviewActivity" android:exported="true">
+        <activity
+            android:name=".PreviewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode"
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

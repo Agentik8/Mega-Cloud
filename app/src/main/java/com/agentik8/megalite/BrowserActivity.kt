@@ -27,6 +27,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,6 +77,7 @@ class BrowserActivity : BaseActivity() {
             goToLogin()
             return
         }
+        acc = Repo.active ?: run { goToLogin(); return }
         list = ListView(this)
         list.setPadding(0, 0, 0, dp(80))
         list.clipToPadding = false
@@ -141,6 +143,9 @@ class BrowserActivity : BaseActivity() {
         finish()
     }
 
+    /** Аккаунт, с которым открыт этот экран. Все запросы идут через него, а не через «текущий» аккаунт приложения. */
+    private lateinit var acc: Active
+
     private fun current(): Node? = stack.lastOrNull()?.let { Repo.node(it) }
 
     private fun reload() {
@@ -149,8 +154,8 @@ class BrowserActivity : BaseActivity() {
             try {
                 Diag.log("список: запрос файлов")
                 val quota = withContext(Dispatchers.IO) {
-                    Repo.refresh()
-                    runCatching { Repo.api.fetchStorage() }.getOrNull()
+                    Repo.refresh(acc)
+                    runCatching { acc.api.fetchStorage() }.getOrNull()
                 }
                 if (quota != null && quota.second > 0L) {
                     val used = quota.first.coerceAtLeast(0L)
@@ -170,10 +175,11 @@ class BrowserActivity : BaseActivity() {
             } catch (e: MegaException) {
                 Diag.log("список: ошибка MEGA ${e.code}: ${e.message}")
                 if (e.code == -15) {
-                    Repo.logout(this@BrowserActivity)
-                    toast("Сервер отклонил сессию (-15). Журнал: меню → Журнал.")
-                    goToLogin()
+                    toast("Сервер отклонил сессию (-15). Войдите в этот аккаунт заново.")
+                    removeAccountAndContinue(acc.id)
                 } else toast(e.message ?: "Ошибка")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Diag.log("список: ошибка ${e.javaClass.simpleName}: ${e.message}")
                 toast("Не удалось загрузить список: ${e.message ?: "ошибка сети"}")
@@ -216,7 +222,7 @@ class BrowserActivity : BaseActivity() {
             stack.add(n.handle)
             show()
         } else {
-            startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle).putExtra("token", Repo.intentToken))
+            startActivity(Intent(this, PreviewActivity::class.java).putExtra("handle", n.handle).putExtra("token", Repo.intentToken).putExtra("acc", acc.id))
         }
     }
 
@@ -254,7 +260,8 @@ class BrowserActivity : BaseActivity() {
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
         menu.add(0, 8, 5, "Журнал").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 6, 6, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 9, 5, "Аккаунты").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 6, "Выйти из аккаунта").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -270,13 +277,79 @@ class BrowserActivity : BaseActivity() {
             3 -> openLink()
             5 -> toggleLock()
             8 -> showLogDialog()
-            6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
-                Repo.logout(this)
-                goToLogin()
+            9 -> showAccounts()
+            6 -> confirm("Выйти из аккаунта?", "Данные этого аккаунта будут удалены с устройства. Другие аккаунты останутся.") {
+                removeAccountAndContinue(acc.id)
             }
             else -> return super.onOptionsItemSelected(item)
         }
         return true
+    }
+
+    // ---------- Аккаунты ----------
+
+    private fun restartBrowser() {
+        startActivity(Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun showAccounts() {
+        val list = Repo.accounts(this)
+        val activeId = acc.id
+        val labels = list.map { (if (it.id == activeId) "✓ " else "") + it.email } + "＋ Добавить аккаунт"
+        AlertDialog.Builder(this)
+            .setTitle("Аккаунты")
+            .setItems(labels.toTypedArray()) { _, i ->
+                when {
+                    i == list.size -> addAccount(list.size)
+                    list[i].id != activeId -> switchAccount(list[i])
+                }
+            }
+            .setNeutralButton("Удалить…") { _, _ -> pickAccountToRemove(list) }
+            .setNegativeButton("Закрыть", null)
+            .showSecure()
+    }
+
+    private fun addAccount(count: Int) {
+        if (count >= Repo.MAX_ACCOUNTS) {
+            toast("Можно добавить не больше ${Repo.MAX_ACCOUNTS} аккаунтов")
+            return
+        }
+        startActivity(Intent(this, LoginActivity::class.java).putExtra("add", true))
+    }
+
+    private fun switchAccount(a: AccountInfo) {
+        scope.coroutineContext[Job]?.cancelChildren() // останавливаем текущие запросы и передачи
+        if (!Repo.switchTo(this, a.id)) {
+            toast("Не удалось открыть этот аккаунт. Войдите в него заново.")
+            return
+        }
+        Diag.log("аккаунты: переключение")
+        restartBrowser()
+    }
+
+    private fun pickAccountToRemove(list: List<AccountInfo>) {
+        AlertDialog.Builder(this)
+            .setTitle("Какой аккаунт удалить с устройства?")
+            .setItems(list.map { it.email }.toTypedArray()) { _, i ->
+                confirm("Удалить ${list[i].email}?", "Сессия и ключи будут стёрты с этого устройства. Файлы в облаке не затрагиваются.") {
+                    removeAccountAndContinue(list[i].id)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .showSecure()
+    }
+
+    /** Удаляет аккаунт с устройства. Если он был открыт, переходит к следующему или к экрану входа. */
+    private fun removeAccountAndContinue(id: String) {
+        val wasActive = id == acc.id
+        if (wasActive) scope.coroutineContext[Job]?.cancelChildren()
+        val any = Repo.remove(this, id)
+        Diag.log("аккаунты: удаление, остались другие: ${if (any) "да" else "нет"}")
+        if (!wasActive) {
+            toast("Аккаунт удалён с устройства")
+            return
+        }
+        if (any) restartBrowser() else goToLogin()
     }
 
     private fun toggleLock() {
@@ -355,26 +428,26 @@ class BrowserActivity : BaseActivity() {
     private fun newFolder() {
         val parent = current() ?: return
         if (parent.type == 4) return
-        ask("Новая папка", "") { name -> mutate { Repo.api.createFolder(Repo.session!!, name, parent) } }
+        ask("Новая папка", "") { name -> mutate { acc.api.createFolder(acc.session, name, parent) } }
     }
 
     private fun rename(n: Node) {
-        ask("Переименовать", n.name) { name -> mutate { Repo.api.rename(Repo.session!!, n, name) } }
+        ask("Переименовать", n.name) { name -> mutate { acc.api.rename(acc.session, n, name) } }
     }
 
     private fun delete(n: Node) {
         if (Repo.isInTrash(n)) {
-            confirm("Удалить навсегда?", n.name) { mutate { Repo.api.deleteForever(n) } }
+            confirm("Удалить навсегда?", n.name) { mutate { acc.api.deleteForever(n) } }
         } else {
             val trash = Repo.trash ?: return
-            confirm("Переместить в корзину?", n.name) { mutate { Repo.api.moveToTrash(n, trash) } }
+            confirm("Переместить в корзину?", n.name) { mutate { acc.api.moveToTrash(n, trash) } }
         }
     }
 
     private fun shareLink(n: Node) {
         scope.launch {
             try {
-                val link = withContext(Dispatchers.IO) { Repo.api.exportLink(n) }
+                val link = withContext(Dispatchers.IO) { acc.api.exportLink(n) }
                 AlertDialog.Builder(this@BrowserActivity)
                     .setTitle("Ссылка на файл")
                     .setMessage("$link\n\nЛюбой, у кого есть эта ссылка, сможет скачать файл.")
@@ -467,7 +540,7 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun uploadAll(uris: List<Uri>, target: Node) {
-        val s = Repo.session ?: return
+        val s = acc.session
         var job: Job? = null
         val dlg = TransferDialog(this, "Загрузка") { job?.cancel() }
         job = scope.launch {
@@ -479,7 +552,7 @@ class BrowserActivity : BaseActivity() {
                         try {
                             val ins = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Не удалось открыть файл")
                             ins.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } }
-                            Repo.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                            acc.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() })
                         } finally {
                             tmp.delete()
                         }
@@ -507,10 +580,10 @@ class BrowserActivity : BaseActivity() {
         job = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val src = Repo.api.sourceForNode(n)
+                    val src = acc.api.sourceForNode(n)
                     val tmp = File(cacheDir, "dl_${System.nanoTime()}")
                     try {
-                        Repo.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { ensureActive() })
+                        acc.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { ensureActive() })
                         val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Не удалось записать файл")
                         out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
                     } finally {

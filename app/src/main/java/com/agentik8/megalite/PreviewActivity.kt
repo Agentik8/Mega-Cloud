@@ -47,6 +47,7 @@ class PreviewActivity : BaseActivity() {
     private lateinit var bar: ProgressBar
     private lateinit var statusBox: LinearLayout
     private var file: File? = null
+    private lateinit var api: MegaApi
     private var name = "file"
     private var pdf: PdfRenderer? = null
     private var pdfFd: ParcelFileDescriptor? = null
@@ -81,12 +82,17 @@ class PreviewActivity : BaseActivity() {
             val src: DlSource = withContext(Dispatchers.IO) {
                 if (handle != null) {
                     if (!Repo.restore(this@PreviewActivity)) throw IOException("Нужно войти в аккаунт")
+                    // файл открывается только в том аккаунте, из которого экран был запущен
+                    val a = Repo.active?.takeIf { it.id == intent.getStringExtra("acc") } ?: throw IOException("Файл не найден")
+                    api = a.api
                     val n = Repo.node(handle) ?: throw IOException("Файл не найден")
                     Diag.log("просмотр: запрос ссылки, тип .${extOf(n.name).take(8)}, размер ${n.size}, ключ ${n.rawKey.size} байт, тип узла ${n.type}")
-                    Repo.api.sourceForNode(n)
+                    a.api.sourceForNode(n)
                 } else {
+                    // публичные ссылки открываются отдельным клиентом без сессии: аккаунт к ним не привязывается
                     val link = MegaApi.parseLink(intent.dataString ?: "") ?: throw IOException("Некорректная ссылка MEGA")
-                    Repo.api.sourceForLink(link.first, link.second)
+                    api = MegaApi()
+                    api.sourceForLink(link.first, link.second)
                 }
             }
             name = src.name
@@ -96,7 +102,7 @@ class PreviewActivity : BaseActivity() {
             val f = File(dir, "p_${System.nanoTime()}")
             file = f
             withContext(Dispatchers.IO) {
-                Repo.api.downloadToFile(src, f, { d, t ->
+                api.downloadToFile(src, f, { d, t ->
                     runOnUiThread {
                         if (t > 0) {
                             bar.isIndeterminate = false
@@ -117,7 +123,7 @@ class PreviewActivity : BaseActivity() {
             fail(e.message ?: "Ошибка проверки файла")
         } catch (e: MegaException) {
             Diag.log("просмотр: ошибка MEGA ${e.code}")
-            fail((e.message ?: "Ошибка MEGA") + "\n\nПодробности: журнал на экране входа.")
+            fail((e.message ?: "Ошибка MEGA") + "\n\nПодробности: меню «⋮» → «Журнал» в списке файлов.")
         } catch (e: Exception) {
             Diag.log("просмотр: ${e.javaClass.simpleName}: ${e.message}")
             fail("Не удалось открыть файл: ${e.message ?: "ошибка сети"}")

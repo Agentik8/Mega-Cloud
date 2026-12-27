@@ -34,9 +34,12 @@ class LoginActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // чистим временные файлы, оставшиеся после прошлых запусков
-        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-        if (Repo.restore(this)) {
+        val adding = intent.getBooleanExtra("add", false)
+        if (!adding) {
+            // чистим временные файлы, оставшиеся после прошлых запусков
+            cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        if (!adding && Repo.restore(this)) {
             Diag.log("запуск: найдена сохранённая сессия")
             openBrowser()
             return
@@ -54,7 +57,7 @@ class LoginActivity : BaseActivity() {
             gravity = Gravity.CENTER
         })
         col.addView(TextView(this).apply {
-            text = "Лёгкий клиент облака MEGA"
+            text = if (adding) "Добавить аккаунт" else "Лёгкий клиент облака MEGA"
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(24))
         })
@@ -148,9 +151,10 @@ class LoginActivity : BaseActivity() {
         Diag.log(if (mfa == null) "вход: старт" else "вход: отправка кода 2FA")
         scope.launch {
             try {
-                val s = withContext(Dispatchers.IO) { Repo.api.login(e, p, mfa) }
+                val s = withContext(Dispatchers.IO) { Repo.loginApi().login(e, p, mfa) }
                 Diag.log("вход: сессия получена (sid ${s.sid.length} симв., ключ ${s.masterKey.size} байт)")
-                Repo.setSession(this@LoginActivity, s)
+                Repo.addOrUpdate(this@LoginActivity, s)
+                Repo.resetLogin()
                 password.setText("")
                 openBrowser()
             } catch (ex: MegaException) {
@@ -183,7 +187,13 @@ class LoginActivity : BaseActivity() {
     }
 
     private fun openBrowser() {
-        startActivity(Intent(this, BrowserActivity::class.java))
+        startActivity(Intent(this, BrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
+    }
+
+    override fun onDestroy() {
+        // ключ, посчитанный из пароля для кода 2FA, не должен жить дольше экрана входа
+        if (isFinishing) Repo.resetLogin()
+        super.onDestroy()
     }
 }

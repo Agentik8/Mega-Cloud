@@ -350,6 +350,7 @@ class MegaApi {
     fun upload(s: Session, file: File, name: String, parent: Node, progress: (Long, Long) -> Unit, check: () -> Unit) {
         val size = file.length()
         if (size <= 0) throw IOException("Пустые файлы загрузить нельзя")
+        Diag.log("загрузка: старт, размер $size, родитель тип ${parent.type}")
         val up = obj(JSONObject().put("a", "u").put("s", size).put("ssl", 2))
         val url = up.getString("p")
         val key = Crypto.random(16)
@@ -391,7 +392,11 @@ class MegaApi {
             .put("h", completion).put("t", 0)
             .put("a", Crypto.encryptAttr(name, key))
             .put("k", Crypto.b64(Crypto.ecb(s.masterKey, key32, true)))
-        call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(node)))
+        Diag.log("загрузка: данные переданы, токен ${completion.length} симв., создаю узел")
+        val res = call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(node)))
+        val created = (res as? JSONObject)?.optJSONArray("f")
+        Diag.log("загрузка: ответ сервера ${res.javaClass.simpleName}, новых узлов ${created?.length() ?: -1}" +
+            (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: ""))
     }
 
     // ---------- Операции с узлами ----------

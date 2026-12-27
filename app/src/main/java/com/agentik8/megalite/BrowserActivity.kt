@@ -444,6 +444,7 @@ class BrowserActivity : BaseActivity() {
                 data.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
                 if (uris.isEmpty()) data.data?.let { uris.add(it) }
                 val target = current()
+                Diag.log("загрузка: выбрано файлов ${uris.size}, папка назначения " + (target?.type?.toString() ?: "нет"))
                 if (uris.isNotEmpty() && target != null) uploadAll(uris, target)
             } else if (requestCode == REQ_SAVE) {
                 val n = pendingSave
@@ -488,8 +489,10 @@ class BrowserActivity : BaseActivity() {
             } catch (e: CancellationException) {
                 toast("Загрузка отменена")
             } catch (e: MegaException) {
+                Diag.log("загрузка: ошибка MEGA ${e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
+                Diag.log("загрузка: ошибка ${e.javaClass.simpleName}: ${e.message}")
                 toast("Ошибка загрузки: ${e.message ?: "сеть"}")
             } finally {
                 dlg.dismiss()

@@ -55,6 +55,30 @@ open class BaseActivity : Activity() {
     fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
+
+    /** Диалог с журналом диагностики: можно выделить текст, скопировать или очистить. */
+    fun showLogDialog() {
+        val text = Diag.read().ifBlank { "Журнал пуст" }
+        val tv = TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val sv = android.widget.ScrollView(this).apply { addView(tv) }
+        AlertDialog.Builder(this)
+            .setTitle("Журнал (без паролей и ключей)")
+            .setView(sv)
+            .setPositiveButton("Копировать") { _, _ ->
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()))
+                toast("Журнал скопирован")
+            }
+            .setNeutralButton("Очистить") { _, _ -> Diag.clear(); toast("Журнал очищен") }
+            .setNegativeButton("Закрыть", null)
+            .showSecure()
+    }
 }
 
 /** Диалог с прогрессом передачи файла и кнопкой отмены. */

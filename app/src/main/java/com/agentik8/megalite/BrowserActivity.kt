@@ -253,7 +253,8 @@ class BrowserActivity : BaseActivity() {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
-        menu.add(0, 6, 5, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 8, 5, "Журнал").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 6, 6, "Выйти").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -268,6 +269,7 @@ class BrowserActivity : BaseActivity() {
             2 -> newFolder()
             3 -> openLink()
             5 -> toggleLock()
+            8 -> showLogDialog()
             6 -> confirm("Выйти из аккаунта?", "Данные сессии будут удалены с устройства.") {
                 Repo.logout(this)
                 goToLogin()

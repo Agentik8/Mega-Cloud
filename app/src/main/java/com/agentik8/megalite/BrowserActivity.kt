@@ -132,6 +132,8 @@ class BrowserActivity : BaseActivity() {
         swipeRefresh = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(Color.rgb(220, 40, 48))
             setOnRefreshListener { reload() }
+            // SwipeRefresh не видит прокрутку списка внутри контейнера: сообщаем ему сами
+            setOnChildScrollUpCallback { _, _ -> list.canScrollVertically(-1) }
             addView(content)
         }
         setContentView(swipeRefresh)

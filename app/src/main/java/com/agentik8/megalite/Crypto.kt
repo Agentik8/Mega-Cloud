@@ -153,9 +153,13 @@ object Crypto {
         null
     }
 
-    fun encryptAttr(name: String, key16: ByteArray): String {
-        val json = JSONObject().put("n", name).toString()
-        return b64(cbcZeroIv(key16, ("MEGA$json").toByteArray(Charsets.UTF_8), true))
+    fun encryptAttr(name: String, key16: ByteArray): String = encryptAttrJson(JSONObject().put("n", name), key16)
+
+    fun encryptAttrJson(attrs: JSONObject, key16: ByteArray): String {
+        // AES-CBC работает блоками по 16 байт: добавляем нулевое дополнение
+        val raw = ("MEGA" + attrs.toString()).toByteArray(Charsets.UTF_8)
+        val padded = raw.copyOf((raw.size + 15) / 16 * 16)
+        return b64(cbcZeroIv(key16, padded, true))
     }
 }
 

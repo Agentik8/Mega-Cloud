@@ -10,9 +10,22 @@ object Diag {
     private const val PREFS = "diag"
     private var app: Context? = null
     private var crashInstalled = false
+    @Volatile
+    private var enabled = true
+
+    fun isEnabled(): Boolean = enabled
+
+    /** Выключенный журнал ничего не пишет вообще (в том числе сбои), а при выключении уже записанное стирается. */
+    fun setEnabled(ctx: Context, v: Boolean) {
+        app = ctx.applicationContext
+        enabled = v
+        ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("log_on", v).commit()
+        if (!v) clear()
+    }
 
     fun init(ctx: Context) {
-        app = ctx
+        app = ctx.applicationContext
+        enabled = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("log_on", true)
         if (!crashInstalled) {
             crashInstalled = true
             val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -41,6 +54,7 @@ object Diag {
     }
 
     fun log(raw: String) {
+        if (!enabled) return
         val msg = redact(raw)
         val c = app ?: return
         val sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -94,6 +94,14 @@ class LoginActivity : BaseActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(24), 0, 0)
         }, lp)
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "Вести журнал диагностики"
+            isChecked = Diag.isEnabled()
+            setOnCheckedChangeListener { _, on ->
+                Diag.setEnabled(this@LoginActivity, on)
+                refreshLog()
+            }
+        }, lp)
         logView = TextView(this).apply {
             textSize = 11f
             typeface = android.graphics.Typeface.MONOSPACE

@@ -24,6 +24,10 @@ class Node(
     val ts: Long,
     val rawKey: ByteArray // расшифрованный ключ узла: 16 байт у папки, 32 у файла
 ) {
+    /** Расшифрованные атрибуты узла целиком: при переименовании и пометке для восстановления прочие поля сохраняются. */
+    var attrs: JSONObject? = null
+    /** Папка, из которой узел убрали в корзину (атрибут rr, его же ставит веб-версия). */
+    val restoreTo: String? get() = attrs?.optString("rr")?.takeIf { it.isNotBlank() }
     val isFolder get() = type != 0
     val aesKey: ByteArray
         get() = if (type == 0 && rawKey.size == 32) Crypto.xor(rawKey.copyOfRange(0, 16), rawKey.copyOfRange(16, 32)) else rawKey
@@ -252,6 +256,7 @@ class MegaApi {
                     val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key)
                     val attrs = Crypto.decryptAttr(o.optString("a"), tmp.aesKey)
                     if (attrs == null) noAttr++
+                    tmp.attrs = attrs
                     tmp.name = attrs?.optString("n")?.takeIf { it.isNotBlank() } ?: "(без имени)"
                     out.add(tmp)
                 }
@@ -409,16 +414,41 @@ class MegaApi {
         call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(node)))
     }
 
-    fun rename(s: Session, n: Node, newName: String) {
-        call(
-            JSONObject().put("a", "a").put("n", n.handle)
-                .put("attr", Crypto.encryptAttr(newName, n.aesKey))
-                .put("key", Crypto.b64(Crypto.ecb(s.masterKey, n.rawKey, true)))
-        )
+    private fun withAttrs(n: Node, change: (JSONObject) -> Unit): JSONObject {
+        val j = JSONObject(n.attrs?.toString() ?: "{}")
+        change(j)
+        return j
     }
 
-    fun moveToTrash(n: Node, trash: Node) {
-        call(JSONObject().put("a", "m").put("n", n.handle).put("t", trash.handle))
+    private fun writeAttrs(s: Session, n: Node, attrs: JSONObject) {
+        call(
+            JSONObject().put("a", "a").put("n", n.handle)
+                .put("attr", Crypto.encryptAttrJson(attrs, n.aesKey))
+                .put("key", Crypto.b64(Crypto.ecb(s.masterKey, n.rawKey, true)))
+        )
+        n.attrs = attrs
+    }
+
+    fun rename(s: Session, n: Node, newName: String) {
+        writeAttrs(s, n, withAttrs(n) { it.put("n", newName) })
+        n.name = newName
+    }
+
+    /** Перемещает узел в другую папку (в том числе в корзину и обратно). */
+    fun move(n: Node, target: Node) {
+        call(JSONObject().put("a", "m").put("n", n.handle).put("t", target.handle))
+    }
+
+    /** Перед переносом в корзину запоминаем исходную папку, чтобы файл можно было вернуть на место. */
+    fun moveToTrash(s: Session, n: Node, trash: Node) {
+        if (n.parent.isNotBlank()) {
+            try {
+                writeAttrs(s, n, withAttrs(n) { it.put("rr", n.parent) })
+            } catch (e: MegaException) {
+                Diag.log("корзина: не удалось запомнить папку (${e.code}), восстановление пойдёт в корень")
+            }
+        }
+        move(n, trash)
     }
 
     fun deleteForever(n: Node) {

@@ -10,6 +10,9 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.app.ActionBar
+import android.text.TextUtils
+import android.widget.ArrayAdapter
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
@@ -48,25 +51,113 @@ class BrowserActivity : BaseActivity() {
     private lateinit var storageLabel: TextView
     private lateinit var storageProgress: ProgressBar
 
+    private var barTitle: TextView? = null
+    private var barSub: TextView? = null
+    private var sortMode = 0
+
+    private val sortLabels = arrayOf(
+        "По имени (А → Я)", "По имени (Я → А)", "Сначала новые", "Сначала старые",
+        "Сначала большие", "Сначала маленькие", "По типу (расширению)"
+    )
+
+    private fun sorted(l: List<Node>): List<Node> {
+        val name = compareBy<Node> { it.name.lowercase() }
+        val cmp: Comparator<Node> = when (sortMode) {
+            1 -> name.reversed()
+            2 -> compareByDescending<Node> { it.ts }.then(name)
+            3 -> compareBy<Node> { it.ts }.then(name)
+            4 -> compareByDescending<Node> { it.size }.then(name)
+            5 -> compareBy<Node> { it.size }.then(name)
+            6 -> compareBy<Node> { extOf(it.name) }.then(name)
+            else -> name
+        }
+        // папки всегда первыми, корзина всегда последней
+        return l.filter { it.type != 4 }.sortedWith(compareBy<Node> { !it.isFolder }.then(cmp)) + l.filter { it.type == 4 }
+    }
+
+    private fun chooseSort() {
+        AlertDialog.Builder(this)
+            .setTitle("Сортировка")
+            .setSingleChoiceItems(sortLabels, sortMode) { d, i ->
+                sortMode = i
+                getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putInt("sort", i).apply()
+                d.dismiss()
+                show()
+            }
+            .setNegativeButton("Отмена", null)
+            .showSecure()
+    }
+
+    private fun badgeColor(ext: String): Int = Color.parseColor(
+        when (ext) {
+            "pdf" -> "#E53935"
+            "doc", "docx", "odt", "rtf" -> "#1E88E5"
+            "xls", "xlsx", "ods", "csv" -> "#2E7D32"
+            "ppt", "pptx", "odp" -> "#EF6C00"
+            "zip", "rar", "7z", "tar", "gz", "xz", "bz2" -> "#6D4C41"
+            "mp3", "m4a", "aac", "ogg", "oga", "wav", "flac", "opus" -> "#8E24AA"
+            "apk", "aab" -> "#00897B"
+            "txt", "md", "log", "json", "xml" -> "#546E7A"
+            else -> "#757575"
+        }
+    )
+
+    private inner class RowHolder(ctx: Context) {
+        val badge = TextView(ctx).apply {
+            gravity = Gravity.CENTER
+            setSingleLine()
+        }
+        val name = TextView(ctx).apply { textSize = 16f }
+        val info = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(Color.GRAY)
+        }
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            addView(badge, LinearLayout.LayoutParams(dp(48), dp(36)).apply { rightMargin = dp(12) })
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(name)
+                addView(info)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            tag = this@RowHolder
+        }
+
+        fun bind(n: Node) {
+            val kind = if (n.isFolder) null else kindOf(n.name)
+            if (n.isFolder || kind == Kind.IMAGE || kind == Kind.VIDEO) {
+                // папки, фото и видео оформлены как раньше
+                badge.background = null
+                badge.textSize = 24f
+                badge.text = if (n.isFolder) "\uD83D\uDCC1" else "\uD83D\uDCC4"
+            } else {
+                // у остальных файлов плитка с расширением: PDF, DOCX, ZIP…
+                val ext = extOf(n.name)
+                val label = if (ext.isEmpty()) "FILE" else ext.uppercase().take(5)
+                badge.background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(badgeColor(ext))
+                }
+                badge.setTextColor(Color.WHITE)
+                badge.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                badge.textSize = if (label.length <= 4) 12f else 10f
+                badge.text = label
+            }
+            name.text = n.name
+            info.text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+        }
+    }
+
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
         override fun getItem(position: Int): Any = items[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val ctx = this@BrowserActivity
-            val v = convertView as? LinearLayout ?: LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-                addView(TextView(ctx).apply { textSize = 16f })
-                addView(TextView(ctx).apply {
-                    textSize = 12f
-                    setTextColor(Color.GRAY)
-                })
-            }
-            val n = items[position]
-            (v.getChildAt(0) as TextView).text = (if (n.isFolder) "\uD83D\uDCC1  " else "\uD83D\uDCC4  ") + n.name
-            (v.getChildAt(1) as TextView).text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
-            return v
+            val h = (convertView?.tag as? RowHolder) ?: RowHolder(this@BrowserActivity)
+            h.bind(items[position])
+            return h.root
         }
     }
 
@@ -137,6 +228,8 @@ class BrowserActivity : BaseActivity() {
             addView(content)
         }
         setContentView(swipeRefresh)
+        sortMode = getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("sort", 0).coerceIn(0, sortLabels.size - 1)
+        setupBar()
         reload()
     }
 
@@ -192,10 +285,41 @@ class BrowserActivity : BaseActivity() {
         }
     }
 
+    /** Заголовок с адресом почты активного аккаунта. Долгое нажатие открывает список аккаунтов. */
+    private fun setupBar() {
+        val bar = actionBar ?: return
+        val tc = bar.themedContext
+        barTitle = TextView(tc).apply {
+            setTextAppearance(android.R.style.TextAppearance_Material_Widget_ActionBar_Title)
+            setSingleLine()
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        barSub = TextView(tc).apply {
+            setTextAppearance(android.R.style.TextAppearance_Material_Widget_ActionBar_Subtitle)
+            setSingleLine()
+            ellipsize = TextUtils.TruncateAt.END
+            text = acc.session.email
+        }
+        val box = LinearLayout(tc).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(barTitle)
+            addView(barSub)
+            isLongClickable = true
+            setOnLongClickListener {
+                showAccounts()
+                true
+            }
+        }
+        bar.setDisplayShowTitleEnabled(false)
+        bar.setDisplayShowCustomEnabled(true)
+        bar.setCustomView(box, ActionBar.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
+    }
+
     private fun show() {
         val cur = current() ?: return
-        folderItems = Repo.children(cur)
+        folderItems = sorted(Repo.children(cur))
         title = cur.name
+        barTitle?.text = cur.name
         applyFilter()
     }
 
@@ -262,13 +386,18 @@ class BrowserActivity : BaseActivity() {
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
         menu.add(0, 8, 5, "Журнал").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
-        menu.add(0, 9, 5, "Аккаунты").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 11, 3, "Сортировка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 10, 5, "Вести журнал").apply {
+            isCheckable = true
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        }
         menu.add(0, 6, 6, "Выйти из аккаунта").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
+        menu.findItem(10)?.isChecked = Diag.isEnabled()
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -279,7 +408,12 @@ class BrowserActivity : BaseActivity() {
             3 -> openLink()
             5 -> toggleLock()
             8 -> showLogDialog()
-            9 -> showAccounts()
+            10 -> {
+                val on = !Diag.isEnabled()
+                Diag.setEnabled(this, on)
+                toast(if (on) "Журнал включён" else "Журнал выключен, записанное стёрто")
+            }
+            11 -> chooseSort()
             6 -> confirm("Выйти из аккаунта?", "Данные этого аккаунта будут удалены с устройства. Другие аккаунты останутся.") {
                 removeAccountAndContinue(acc.id)
             }
@@ -380,9 +514,16 @@ class BrowserActivity : BaseActivity() {
             labels.add("Получить ссылку")
             acts.add { shareLink(n) }
         }
+        val inTrash = Repo.isInTrash(n)
+        if (inTrash) {
+            labels.add("Восстановить")
+            acts.add { restore(n) }
+        }
+        labels.add("Переместить…")
+        acts.add { moveDialog(n) }
         labels.add("Переименовать")
         acts.add { rename(n) }
-        labels.add(if (Repo.isInTrash(n)) "Удалить навсегда" else "В корзину")
+        labels.add(if (inTrash) "Удалить навсегда" else "В корзину")
         acts.add { delete(n) }
         AlertDialog.Builder(this)
             .setTitle(n.name)
@@ -413,11 +554,12 @@ class BrowserActivity : BaseActivity() {
     }
 
     /** Выполняет короткую операцию над облаком и обновляет список. */
-    private fun mutate(block: suspend () -> Unit) {
+    private fun mutate(done: String? = null, block: suspend () -> Unit) {
         spinner.visibility = View.VISIBLE
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { block() }
+                if (done != null) toast(done)
             } catch (e: MegaException) {
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
@@ -433,6 +575,57 @@ class BrowserActivity : BaseActivity() {
         ask("Новая папка", "") { name -> mutate { acc.api.createFolder(acc.session, name, parent) } }
     }
 
+    /** Возвращает файл в папку, откуда его убрали в корзину; если она неизвестна или удалена, то в корень. */
+    private fun restore(n: Node) {
+        val dest = n.restoreTo?.let { Repo.node(it) }
+            ?.takeIf { (it.type == 1 || it.type == 2) && !Repo.isInTrash(it) }
+            ?: Repo.root ?: return
+        val where = if (dest.type == 2) "Облачный диск" else dest.name
+        mutate("Восстановлено в: $where") { acc.api.move(n, dest) }
+    }
+
+    /** Окно выбора папки: заходите в папки по нажатию, «Переместить сюда» подтверждает выбор. */
+    private fun moveDialog(n: Node) {
+        var cur: Node = current()?.takeIf { it.type != 4 && !Repo.isInTrash(it) && it.handle != n.handle } ?: Repo.root ?: return
+        val rows = ArrayList<Node?>() // null означает «наверх»
+        val ad = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, ArrayList())
+        val lv = ListView(this)
+        lv.adapter = ad
+        lateinit var dlg: AlertDialog
+        fun rebuild() {
+            rows.clear()
+            ad.clear()
+            if (cur.type != 2) {
+                rows.add(null)
+                ad.add("\u2B06  Наверх")
+            }
+            // сам перемещаемый узел из списка исключён, поэтому папку нельзя переместить внутрь себя
+            Repo.children(cur).filter { it.type == 1 && it.handle != n.handle }
+                .sortedBy { it.name.lowercase() }
+                .forEach {
+                    rows.add(it)
+                    ad.add("\uD83D\uDCC1  " + it.name)
+                }
+            ad.notifyDataSetChanged()
+            dlg.setTitle(if (cur.type == 2) "Облачный диск" else cur.name)
+        }
+        lv.setOnItemClickListener { _, _, pos, _ ->
+            cur = rows[pos] ?: Repo.node(cur.parent) ?: Repo.root ?: return@setOnItemClickListener
+            rebuild()
+        }
+        dlg = AlertDialog.Builder(this)
+            .setTitle("Переместить")
+            .setView(lv)
+            .setPositiveButton("Переместить сюда") { _, _ ->
+                val target = cur
+                if (target.handle == n.parent) toast("Файл уже в этой папке")
+                else mutate("Перемещено") { acc.api.move(n, target) }
+            }
+            .setNegativeButton("Отмена", null)
+            .showSecure()
+        rebuild()
+    }
+
     private fun rename(n: Node) {
         ask("Переименовать", n.name) { name -> mutate { acc.api.rename(acc.session, n, name) } }
     }
@@ -442,7 +635,7 @@ class BrowserActivity : BaseActivity() {
             confirm("Удалить навсегда?", n.name) { mutate { acc.api.deleteForever(n) } }
         } else {
             val trash = Repo.trash ?: return
-            confirm("Переместить в корзину?", n.name) { mutate { acc.api.moveToTrash(n, trash) } }
+            confirm("Переместить в корзину?", n.name) { mutate { acc.api.moveToTrash(acc.session, n, trash) } }
         }
     }
 

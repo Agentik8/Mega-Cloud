@@ -265,9 +265,9 @@ object Repo {
         }
     }
 
-    /** Содержимое папки; в корне дополнительно показывается корзина. */
+    /** Содержимое папки без сортировки; в корне дополнительно показывается корзина. Порядок задаёт экран. */
     fun children(n: Node): List<Node> {
-        val list = (kids[n.handle] ?: emptyList()).sortedWith(compareBy<Node>({ !it.isFolder }, { it.name.lowercase() }))
+        val list = kids[n.handle] ?: emptyList()
         return if (n.type == 2) list + listOfNotNull(trash) else list
     }
 

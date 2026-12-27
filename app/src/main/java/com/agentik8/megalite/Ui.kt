@@ -58,7 +58,7 @@ open class BaseActivity : Activity() {
 
     /** Диалог с журналом диагностики: можно выделить текст, скопировать или очистить. */
     fun showLogDialog() {
-        val text = Diag.read().ifBlank { "Журнал пуст" }
+        val text = Diag.read().ifBlank { if (Diag.isEnabled()) "Журнал пуст" else "Журнал выключен" }
         val tv = TextView(this).apply {
             this.text = text
             textSize = 11f

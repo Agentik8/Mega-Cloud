@@ -49,7 +49,7 @@ class MegaApi {
         -3, -4 -> "Сервер перегружен, попробуйте позже"
         -6 -> "Слишком много попыток, подождите немного"
         -8 -> "Код двухфакторной аутентификации не принят: он неверный или успел устареть. Введите новый код"
-        -9 -> "Неверный email или пароль"
+        -9 -> "Не найдено на сервере MEGA (-9)"
         -11 -> "Нет доступа"
         -13 -> "Файл недоступен"
         -15 -> "Сессия истекла, войдите снова"
@@ -119,6 +119,7 @@ class MegaApi {
                     Thread.sleep(300L * attempt)
                     continue
                 }
+                Diag.log("API: команда '${cmd.optString("a")}' вернула $value")
                 throw MegaException(value, explain(value) + (if (diag.isNotEmpty()) " $diag" else ""))
             }
             return value
@@ -135,7 +136,13 @@ class MegaApi {
     private var pendingHash: String? = null
     private var pendingEmail: String? = null
 
-    fun login(email: String, password: String, mfa: String?): Session {
+    fun login(email: String, password: String, mfa: String?): Session = try {
+        loginInternal(email, password, mfa)
+    } catch (e: MegaException) {
+        if (e.code == -9) throw MegaException(-9, "Неверный email или пароль") else throw e
+    }
+
+    private fun loginInternal(email: String, password: String, mfa: String?): Session {
         val e = email.trim().lowercase()
         sid = null
         val pwKey: ByteArray
@@ -261,7 +268,10 @@ class MegaApi {
     fun downloadToFile(src: DlSource, dest: File, progress: (Long, Long) -> Unit, check: () -> Unit) {
         val conn = open(src.url)
         try {
-            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            if (conn.responseCode != 200) {
+                val hint = if (conn.responseCode == 509) ": превышена квота трафика MEGA" else ""
+                throw IOException("сервер файлов ответил HTTP ${conn.responseCode}$hint (${conn.url.host})")
+            }
             val cipher = Crypto.ctr(src.key, src.nonce, false)
             val mac = MacCalc(src.key, src.nonce)
             val buf = ByteArray(65536)

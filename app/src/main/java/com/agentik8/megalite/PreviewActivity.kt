@@ -82,6 +82,7 @@ class PreviewActivity : BaseActivity() {
                 if (handle != null) {
                     if (!Repo.restore(this@PreviewActivity)) throw IOException("Нужно войти в аккаунт")
                     val n = Repo.node(handle) ?: throw IOException("Файл не найден")
+                    Diag.log("просмотр: запрос ссылки, тип .${extOf(n.name).take(8)}, размер ${n.size}, ключ ${n.rawKey.size} байт, тип узла ${n.type}")
                     Repo.api.sourceForNode(n)
                 } else {
                     val link = MegaApi.parseLink(intent.dataString ?: "") ?: throw IOException("Некорректная ссылка MEGA")
@@ -90,6 +91,7 @@ class PreviewActivity : BaseActivity() {
             }
             name = src.name
             title = name
+            Diag.log("просмотр: ссылка получена, размер ${src.size}, скачиваем")
             val dir = File(cacheDir, "preview").also { it.mkdirs() }
             val f = File(dir, "p_${System.nanoTime()}")
             file = f
@@ -104,16 +106,20 @@ class PreviewActivity : BaseActivity() {
                     }
                 }, { ensureActive() })
             }
+            Diag.log("просмотр: скачано и проверено, показываем")
             invalidateOptionsMenu()
             root.removeView(statusBox)
             display(f)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SecurityException) {
+            Diag.log("просмотр: проверка целостности не пройдена")
             fail(e.message ?: "Ошибка проверки файла")
         } catch (e: MegaException) {
-            fail(e.message ?: "Ошибка MEGA")
+            Diag.log("просмотр: ошибка MEGA ${e.code}")
+            fail((e.message ?: "Ошибка MEGA") + "\n\nПодробности: журнал на экране входа.")
         } catch (e: Exception) {
+            Diag.log("просмотр: ${e.javaClass.simpleName}: ${e.message}")
             fail("Не удалось открыть файл: ${e.message ?: "ошибка сети"}")
         }
     }

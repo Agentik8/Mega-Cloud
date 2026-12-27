@@ -171,7 +171,7 @@ class BrowserActivity : BaseActivity() {
                 Diag.log("список: ошибка MEGA ${e.code}: ${e.message}")
                 if (e.code == -15) {
                     Repo.logout(this@BrowserActivity)
-                    toast("Сервер отклонил сессию (-15). Журнал на экране входа.")
+                    toast("Сервер отклонил сессию (-15). Журнал: меню → Журнал.")
                     goToLogin()
                 } else toast(e.message ?: "Ошибка")
             } catch (e: Exception) {

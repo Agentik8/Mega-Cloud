@@ -230,6 +230,7 @@ class BrowserActivity : BaseActivity() {
         setContentView(swipeRefresh)
         sortMode = getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("sort", 0).coerceIn(0, sortLabels.size - 1)
         setupBar()
+        Repo.touchOthers(this)
         reload()
     }
 

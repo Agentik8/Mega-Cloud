@@ -253,6 +253,46 @@ object Repo {
         return SecureStore.ids(ctx).isNotEmpty()
     }
 
+    // ---------- Активность остальных аккаунтов ----------
+
+    @Volatile
+    private var lastTouch = 0L
+
+    /**
+     * При открытии приложения делает лёгкий запрос (квота хранилища) от имени каждого сохранённого аккаунта,
+     * кроме открытого: он и так загружает список. Запросы идут в фоне, по очереди, отдельными клиентами,
+     * ничего не меняют и не удаляют. Не чаще раза в час.
+     */
+    fun touchOthers(ctx: Context) {
+        val now = System.currentTimeMillis()
+        synchronized(this) {
+            if (now - lastTouch < 3_600_000L) return
+            lastTouch = now
+        }
+        val app = ctx.applicationContext
+        val skip = active?.id
+        Thread {
+            var ok = 0
+            var expired = 0
+            var failed = 0
+            for (id in SecureStore.ids(app)) {
+                if (id == skip) continue
+                val s = SecureStore.get(app, id)?.let { runCatching { unpack(it) }.getOrNull() } ?: continue
+                try {
+                    val api = MegaApi()
+                    api.resume(s)
+                    api.fetchStorage()
+                    ok++
+                } catch (e: MegaException) {
+                    if (e.code == -15) expired++ else failed++
+                } catch (e: Exception) {
+                    failed++
+                }
+            }
+            if (ok + expired + failed > 0) Diag.log("активность: других аккаунтов обновлено $ok, сессия истекла $expired, ошибок $failed")
+        }.also { it.isDaemon = true }.start()
+    }
+
     // ---------- Список файлов ----------
 
     /** Загружает дерево файлов. Результат принимается, только если аккаунт не успели сменить за время запроса. */

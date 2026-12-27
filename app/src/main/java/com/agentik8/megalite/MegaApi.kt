@@ -65,7 +65,6 @@ class MegaApi {
         val c = u.openConnection() as HttpURLConnection
         c.connectTimeout = 20_000
         c.readTimeout = 60_000
-        c.setRequestProperty("User-Agent", USER_AGENT)
         return c
     }
 
@@ -432,13 +431,6 @@ class MegaApi {
     }
 
     companion object {
-        /**
-         * Строка как у мобильного Chrome (веб-версия MEGA): в «сокращённом» формате Chrome модель телефона
-         * и версия Android не передаются. Версию Chrome можно обновлять здесь.
-         */
-        const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
-
         /** Разбирает ссылку на файл MEGA. Возвращает (идентификатор, ключ 32 байта) или null. */
         fun parseLink(link: String): Pair<String, ByteArray>? {
             val m = Regex("""mega\.nz/(?:file/([A-Za-z0-9_-]{8})#([A-Za-z0-9_-]{43})|#!([A-Za-z0-9_-]{8})!([A-Za-z0-9_-]{43}))""")

@@ -311,6 +311,19 @@ object Repo {
         return if (n.type == 2) list + listOfNotNull(trash) else list
     }
 
+    /** Прежние версии файла, от новых к старым. Версии лежат цепочкой: каждая старая версия подчинена более новой. */
+    fun versionsOf(n: Node): List<Node> {
+        val out = ArrayList<Node>()
+        var cur = n
+        var guard = 0
+        while (guard++ < 500) {
+            val next = (kids[cur.handle] ?: emptyList()).filter { it.type == 0 }.maxByOrNull { it.ts } ?: break
+            out.add(next)
+            cur = next
+        }
+        return out
+    }
+
     fun isInTrash(n: Node): Boolean {
         val map = all
         var cur: Node? = n

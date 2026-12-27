@@ -514,6 +514,8 @@ class BrowserActivity : BaseActivity() {
             acts.add { pickSaveLocation(n) }
             labels.add("Получить ссылку")
             acts.add { shareLink(n) }
+            labels.add("Версии")
+            acts.add { showVersions(n) }
         }
         val inTrash = Repo.isInTrash(n)
         if (inTrash) {
@@ -529,6 +531,21 @@ class BrowserActivity : BaseActivity() {
         AlertDialog.Builder(this)
             .setTitle(n.name)
             .setItems(labels.toTypedArray()) { _, i -> acts[i]() }
+            .showSecure()
+    }
+
+    /** Текущая и прежние версии файла с датой, временем и размером. Нажатие сохраняет выбранную версию на устройство. */
+    private fun showVersions(n: Node) {
+        val all = listOf(n) + Repo.versionsOf(n)
+        val total = all.size
+        val labels = all.mapIndexed { i, v ->
+            val head = if (i == 0) "Версия $total (текущая)" else "Версия ${total - i}"
+            "$head\n${formatDateTime(v.ts)} • ${formatSize(v.size)}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (total == 1) "${n.name}: прежних версий нет" else n.name)
+            .setItems(labels.toTypedArray()) { _, i -> pickSaveLocation(all[i]) }
+            .setNegativeButton("Закрыть", null)
             .showSecure()
     }
 
@@ -585,46 +602,12 @@ class BrowserActivity : BaseActivity() {
         mutate("Восстановлено в: $where") { acc.api.move(n, dest) }
     }
 
-    /** Окно выбора папки: заходите в папки по нажатию, «Переместить сюда» подтверждает выбор. */
     private fun moveDialog(n: Node) {
-        var cur: Node = current()?.takeIf { it.type != 4 && !Repo.isInTrash(it) && it.handle != n.handle } ?: Repo.root ?: return
-        val rows = ArrayList<Node?>() // null означает «наверх»
-        val ad = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, ArrayList())
-        val lv = ListView(this)
-        lv.adapter = ad
-        lateinit var dlg: AlertDialog
-        fun rebuild() {
-            rows.clear()
-            ad.clear()
-            if (cur.type != 2) {
-                rows.add(null)
-                ad.add("\u2B06  Наверх")
-            }
-            // сам перемещаемый узел из списка исключён, поэтому папку нельзя переместить внутрь себя
-            Repo.children(cur).filter { it.type == 1 && it.handle != n.handle }
-                .sortedBy { it.name.lowercase() }
-                .forEach {
-                    rows.add(it)
-                    ad.add("\uD83D\uDCC1  " + it.name)
-                }
-            ad.notifyDataSetChanged()
-            dlg.setTitle(if (cur.type == 2) "Облачный диск" else cur.name)
+        val start = current()?.takeIf { it.type != 4 && !Repo.isInTrash(it) && it.handle != n.handle } ?: Repo.root ?: return
+        pickFolder("Переместить", "Переместить сюда", start, n) { target ->
+            if (target.handle == n.parent) toast("Файл уже в этой папке")
+            else mutate("Перемещено") { acc.api.move(n, target) }
         }
-        lv.setOnItemClickListener { _, _, pos, _ ->
-            cur = rows[pos] ?: Repo.node(cur.parent) ?: Repo.root ?: return@setOnItemClickListener
-            rebuild()
-        }
-        dlg = AlertDialog.Builder(this)
-            .setTitle("Переместить")
-            .setView(lv)
-            .setPositiveButton("Переместить сюда") { _, _ ->
-                val target = cur
-                if (target.handle == n.parent) toast("Файл уже в этой папке")
-                else mutate("Перемещено") { acc.api.move(n, target) }
-            }
-            .setNegativeButton("Отмена", null)
-            .showSecure()
-        rebuild()
     }
 
     private fun rename(n: Node) {
@@ -725,49 +708,8 @@ class BrowserActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                val v = c.getString(0)
-                if (!v.isNullOrBlank()) return v
-            }
-        }
-        return "file"
-    }
-
     private fun uploadAll(uris: List<Uri>, target: Node) {
-        val s = acc.session
-        var job: Job? = null
-        val dlg = TransferDialog(this, "Загрузка") { job?.cancel() }
-        job = scope.launch {
-            try {
-                for (uri in uris) {
-                    withContext(Dispatchers.IO) {
-                        val name = displayName(uri)
-                        val tmp = File(cacheDir, "up_${System.nanoTime()}")
-                        try {
-                            val ins = contentResolver.openInputStream(uri) ?: throw java.io.IOException("Не удалось открыть файл")
-                            ins.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } }
-                            acc.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() })
-                        } finally {
-                            tmp.delete()
-                        }
-                    }
-                }
-                toast("Загрузка завершена")
-            } catch (e: CancellationException) {
-                toast("Загрузка отменена")
-            } catch (e: MegaException) {
-                Diag.log("загрузка: ошибка MEGA ${e.code}")
-                toast(e.message ?: "Ошибка")
-            } catch (e: Exception) {
-                Diag.log("загрузка: ошибка ${e.javaClass.simpleName}: ${e.message}")
-                toast("Ошибка загрузки: ${e.message ?: "сеть"}")
-            } finally {
-                dlg.dismiss()
-                reload()
-            }
-        }
+        uploadFiles(acc, uris, target) { reload() }
     }
 
     private fun saveTo(n: Node, uri: Uri) {

@@ -262,13 +262,15 @@ class MegaApi {
                 }
             }
         }
+        val fileHandles = out.filter { it.type == 0 }.map { it.handle }.toHashSet()
+        val versions = out.count { it.type == 0 && it.parent in fileHandles }
         val handles = out.map { it.handle }.toHashSet()
         val orphans = out.count { it.type != 2 && it.type != 4 && it.parent !in handles }
         val root = out.firstOrNull { it.type == 2 }
         val rootKids = if (root == null) -1 else out.count { it.parent == root.handle }
         val trash = out.firstOrNull { it.type == 4 }
         val trashKids = if (trash == null) -1 else out.count { it.parent == trash.handle }
-        Diag.log("узлы: получено ${arr.length()}, по типам $byType, без ключа $noKey (чужой префикс $foreignOnly, длина ключа $badKeyLen), без атрибутов $noAttr, без родителя $orphans, в корне $rootKids, в корзине $trashKids, длина uh ${s.userHandle.length}")
+        Diag.log("узлы: получено ${arr.length()}, по типам $byType, без ключа $noKey (чужой префикс $foreignOnly, длина ключа $badKeyLen), без атрибутов $noAttr, без родителя $orphans, в корне $rootKids, в корзине $trashKids, версий $versions, длина uh ${s.userHandle.length}")
         return out
     }
 
@@ -351,7 +353,11 @@ class MegaApi {
         throw last ?: IOException("Ошибка загрузки")
     }
 
-    fun upload(s: Session, file: File, name: String, parent: Node, progress: (Long, Long) -> Unit, check: () -> Unit) {
+    /**
+     * Загружает файл. Если передан replace, новый файл заменяет его как следующая версия (старая версия остаётся на сервере).
+     * Возвращает false, если сервер не принял замену и файл создан отдельной копией.
+     */
+    fun upload(s: Session, file: File, name: String, parent: Node, progress: (Long, Long) -> Unit, check: () -> Unit, replace: Node? = null): Boolean {
         val size = file.length()
         if (size <= 0) throw IOException("Пустые файлы загрузить нельзя")
         Diag.log("загрузка: старт, размер $size, родитель тип ${parent.type}")
@@ -397,10 +403,25 @@ class MegaApi {
             .put("a", Crypto.encryptAttr(name, key))
             .put("k", Crypto.b64(Crypto.ecb(s.masterKey, key32, true)))
         Diag.log("загрузка: данные переданы, токен ${completion.length} симв., создаю узел")
-        val res = call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(node)))
+        fun put(withOv: Boolean): Any {
+            val nn = JSONObject(node.toString())
+            if (withOv && replace != null) nn.put("ov", replace.handle)
+            return call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(nn)))
+        }
+        var accepted = true
+        val res = if (replace == null) put(false) else try {
+            put(true)
+        } catch (e: MegaException) {
+            // данные уже загружены: лучше создать копию, чем потерять файл
+            Diag.log("загрузка: замена отклонена (${e.code}), создаю отдельный файл")
+            accepted = false
+            put(false)
+        }
         val created = (res as? JSONObject)?.optJSONArray("f")
         Diag.log("загрузка: ответ сервера ${res.javaClass.simpleName}, новых узлов ${created?.length() ?: -1}" +
-            (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: ""))
+            (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: "") +
+            if (replace != null) ", замена: " + (if (accepted) "принята" else "нет") else "")
+        return accepted
     }
 
     // ---------- Операции с узлами ----------

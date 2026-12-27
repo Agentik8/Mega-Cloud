@@ -22,7 +22,7 @@ import java.util.Date
 
 /** Базовая Activity: запрет скриншотов, блокировка приложения, корутины, привязанные к жизненному циклу. */
 open class BaseActivity : Activity() {
-    protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,6 +140,9 @@ fun formatSize(b: Long): String {
 
 fun formatDate(ts: Long): String =
     if (ts <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ts * 1000))
+
+fun formatDateTime(ts: Long): String =
+    if (ts <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ts * 1000))
 
 fun extOf(name: String): String = name.substringAfterLast('.', "").lowercase()
 

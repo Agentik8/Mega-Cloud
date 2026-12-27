@@ -213,9 +213,15 @@ class MegaApi {
         val r = obj(JSONObject().put("a", "f").put("c", 1).put("r", 1))
         val arr = r.getJSONArray("f")
         val out = ArrayList<Node>()
+        val byType = java.util.TreeMap<Int, Int>()
+        var noKey = 0
+        var badKeyLen = 0
+        var noAttr = 0
+        var foreignOnly = 0
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val type = o.optInt("t")
+            byType[type] = (byType[type] ?: 0) + 1
             val handle = o.getString("h")
             val parent = o.optString("p")
             when (type) {
@@ -225,25 +231,40 @@ class MegaApi {
                 else -> {
                     val keyField = o.optString("k")
                     var key: ByteArray? = null
+                    var mine = false
                     for (part in keyField.split("/")) {
                         val idx = part.indexOf(':')
                         if (idx <= 0) continue
                         if (part.substring(0, idx) != s.userHandle) continue
+                        mine = true
                         try {
                             val enc = Crypto.unb64(part.substring(idx + 1))
                             if (enc.size == 16 || enc.size == 32) key = Crypto.ecb(s.masterKey, enc, false)
+                            else badKeyLen++
                         } catch (e: Exception) {
                             key = null
                         }
                     }
-                    if (key == null) continue // чужие общие папки не поддерживаются
+                    if (key == null) {
+                        if (!mine) foreignOnly++
+                        noKey++
+                        continue // чужие общие папки не поддерживаются
+                    }
                     val tmp = Node(handle, parent, type, "", o.optLong("s"), o.optLong("ts"), key)
                     val attrs = Crypto.decryptAttr(o.optString("a"), tmp.aesKey)
+                    if (attrs == null) noAttr++
                     tmp.name = attrs?.optString("n")?.takeIf { it.isNotBlank() } ?: "(без имени)"
                     out.add(tmp)
                 }
             }
         }
+        val handles = out.map { it.handle }.toHashSet()
+        val orphans = out.count { it.type != 2 && it.type != 4 && it.parent !in handles }
+        val root = out.firstOrNull { it.type == 2 }
+        val rootKids = if (root == null) -1 else out.count { it.parent == root.handle }
+        val trash = out.firstOrNull { it.type == 4 }
+        val trashKids = if (trash == null) -1 else out.count { it.parent == trash.handle }
+        Diag.log("узлы: получено ${arr.length()}, по типам $byType, без ключа $noKey (чужой префикс $foreignOnly, длина ключа $badKeyLen), без атрибутов $noAttr, без родителя $orphans, в корне $rootKids, в корзине $trashKids, длина uh ${s.userHandle.length}")
         return out
     }
 

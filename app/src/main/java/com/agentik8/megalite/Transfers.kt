@@ -99,15 +99,29 @@ private suspend fun BaseActivity.askText(title: String, initial: String): String
         cont.invokeOnCancellation { runCatching { d.dismiss() } }
     }
 
+private fun BaseActivity.sizeOf(uri: Uri): Long {
+    try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) return c.getLong(0)
+        }
+    } catch (e: Exception) {
+        // размер неизвестен: прогресс копирования будет без процентов
+    }
+    return -1L
+}
+
 /**
- * Загружает файлы в папку. Если имя занято, спрашивает: заменить (новая версия, старая остаётся), переименовать или пропустить.
- * Принимает только адреса content://: файлы из собственных каталогов приложения не читаются.
+ * Готовит файлы к загрузке и ставит их в очередь фоновой передачи. Если имя занято, спрашивает: заменить
+ * (новая версия, старая остаётся), переименовать или пропустить. Принимает только адреса content://:
+ * файлы из собственных каталогов приложения не читаются. Файл копируется сразу, пока у нас есть доступ к адресу
+ * (после закрытия экрана приёма доступ к чужому файлу может пропасть), а дальше загрузку ведёт сервис.
  */
 fun BaseActivity.uploadFiles(acc: Active, uris: List<Uri>, target: Node, onFinished: () -> Unit) {
     val s = acc.session
+    askNotificationPermission()
     scope.launch {
         val job = coroutineContext[Job]
-        var uploaded = 0
+        var queued = 0
         var skipped = 0
         var applyAll: Conflict? = null
         val existingByName = Repo.children(target).filter { it.type != 4 }.associateBy { it.name }
@@ -128,7 +142,7 @@ fun BaseActivity.uploadFiles(acc: Active, uris: List<Uri>, target: Node, onFinis
                         choice = c
                         if (forAll) applyAll = c
                     }
-                    // заменить можно только существующий файл, а не папку и не файл, загруженный в этой же партии
+                    // заменить можно только существующий файл, а не папку и не файл, добавленный в этой же партии
                     if (choice == Conflict.REPLACE && (existing == null || existing.isFolder)) choice = Conflict.RENAME
                     if (choice == Conflict.SKIP) {
                         skipped++
@@ -162,38 +176,87 @@ fun BaseActivity.uploadFiles(acc: Active, uris: List<Uri>, target: Node, onFinis
                         name = candidate
                     }
                 }
-                val dlg = TransferDialog(this@uploadFiles, name) { job?.cancel() }
-                var accepted = true
+                val tmp = File(xferDir(this@uploadFiles), "up_${System.nanoTime()}")
+                val total = sizeOf(uri)
+                val dlg = TransferDialog(this@uploadFiles, "Подготовка: $name") { job?.cancel() }
+                TransferQueue.beginPrepare()
                 try {
                     withContext(Dispatchers.IO) {
-                        val tmp = File(cacheDir, "up_${System.nanoTime()}")
-                        try {
-                            val ins = contentResolver.openInputStream(uri) ?: throw IOException("Не удалось открыть файл")
-                            ins.use { input -> FileOutputStream(tmp).use { input.copyTo(it) } }
-                            accepted = acc.api.upload(s, tmp, name, target, { d, t -> dlg.update(d, t) }, { ensureActive() }, replace)
-                        } finally {
-                            tmp.delete()
+                        val ins = contentResolver.openInputStream(uri) ?: throw IOException("Не удалось открыть файл")
+                        ins.use { input ->
+                            FileOutputStream(tmp).use { out ->
+                                val buf = ByteArray(65536)
+                                var done = 0L
+                                while (true) {
+                                    ensureActive()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    done += n
+                                    if (total > 0) dlg.update(done, total)
+                                }
+                            }
                         }
                     }
+                    val upName = name
+                    val upReplace = replace
+                    val api = acc.api
+                    TransferQueue.enqueue(this@uploadFiles, XferTask(acc.id, upName, true, { tmp.delete() }) { progress, check ->
+                        val accepted = api.upload(s, tmp, upName, target, progress, check, upReplace)
+                        if (upReplace != null && !accepted) "«$upName» загружен отдельной копией: сервер не принял замену" else null
+                    })
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
                 } finally {
                     dlg.dismiss()
+                    TransferQueue.endPrepare()
                 }
                 taken.add(name)
-                uploaded++
-                if (replace != null && !accepted) toast("Сервер не принял замену: «$name» загружен отдельной копией")
+                queued++
             }
-            toast("Загружено: $uploaded" + if (skipped > 0) ", пропущено: $skipped" else "")
+            if (queued > 0) toast("Передача идёт в фоне, ход виден в шторке" + if (skipped > 0) " (пропущено: $skipped)" else "")
+            else if (skipped > 0) toast("Пропущено: $skipped")
         } catch (e: CancellationException) {
-            toast("Загрузка отменена (загружено: $uploaded)")
-        } catch (e: MegaException) {
-            Diag.log("загрузка: ошибка MEGA ${e.code}")
-            toast(e.message ?: "Ошибка")
+            toast("Подготовка отменена" + if (queued > 0) " (в очереди: $queued)" else "")
         } catch (e: Exception) {
-            Diag.log("загрузка: ошибка ${e.javaClass.simpleName}: ${e.message}")
-            toast("Ошибка загрузки: ${e.message ?: "сеть"}")
+            Diag.log("загрузка: подготовка: ${e.javaClass.simpleName}: ${e.message}")
+            toast("Не удалось подготовить файл: ${e.message ?: "ошибка"}")
         } finally {
             onFinished()
         }
+    }
+}
+
+/** Скачивание в выбранное место на устройстве выполняется в фоне. Доступ к адресу сохраняем, пока идёт передача. */
+fun BaseActivity.downloadToDevice(acc: Active, n: Node, uri: Uri) {
+    askNotificationPermission()
+    val app = applicationContext
+    try {
+        contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+    } catch (e: Exception) {
+        // не у всех поставщиков есть постоянный доступ: тогда доступ сохраняется, пока жив процесс
+    }
+    val tmp = File(xferDir(this), "dl_${System.nanoTime()}")
+    val api = acc.api
+    try {
+        TransferQueue.enqueue(this, XferTask(acc.id, n.name, false, {
+            tmp.delete()
+            try {
+                app.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (e: Exception) {
+                // доступа могло и не быть
+            }
+        }) { progress, check ->
+            val src = api.sourceForNode(n)
+            api.downloadToFile(src, tmp, progress, check)
+            val out = app.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Не удалось записать файл")
+            out.use { o -> java.io.FileInputStream(tmp).use { it.copyTo(o) } }
+            null
+        })
+        toast("Скачивание идёт в фоне, ход виден в шторке")
+    } catch (e: Exception) {
+        toast(e.message ?: "Не удалось начать скачивание")
     }
 }
 

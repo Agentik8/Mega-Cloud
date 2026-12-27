@@ -243,6 +243,7 @@ object Repo {
     /** Удаляет аккаунт с устройства. Если он был активным, подключается следующий. Возвращает true, если остался хоть один. */
     @Synchronized
     fun remove(ctx: Context, id: String): Boolean {
+        TransferQueue.cancelAccount(id)
         val wasActive = active?.id == id
         SecureStore.remove(ctx, id)
         if (wasActive) {

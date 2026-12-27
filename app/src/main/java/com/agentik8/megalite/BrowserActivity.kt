@@ -701,7 +701,7 @@ class BrowserActivity : BaseActivity() {
             } else if (requestCode == REQ_SAVE) {
                 val n = pendingSave
                 val uri = data.data
-                if (n != null && uri != null) saveTo(n, uri)
+                if (n != null && uri != null) downloadToDevice(acc, n, uri)
             }
         }
         @Suppress("DEPRECATION")
@@ -709,38 +709,23 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun uploadAll(uris: List<Uri>, target: Node) {
-        uploadFiles(acc, uris, target) { reload() }
+        uploadFiles(acc, uris, target) { }
     }
 
-    private fun saveTo(n: Node, uri: Uri) {
-        var job: Job? = null
-        val dlg = TransferDialog(this, n.name) { job?.cancel() }
-        job = scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val src = acc.api.sourceForNode(n)
-                    val tmp = File(cacheDir, "dl_${System.nanoTime()}")
-                    try {
-                        acc.api.downloadToFile(src, tmp, { d, t -> dlg.update(d, t) }, { ensureActive() })
-                        val out = contentResolver.openOutputStream(uri) ?: throw java.io.IOException("Не удалось записать файл")
-                        out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
-                    } finally {
-                        tmp.delete()
-                    }
-                }
-                toast("Файл сохранён")
-            } catch (e: CancellationException) {
-                toast("Скачивание отменено")
-            } catch (e: SecurityException) {
-                toast(e.message ?: "Ошибка проверки файла")
-            } catch (e: MegaException) {
-                toast(e.message ?: "Ошибка")
-            } catch (e: Exception) {
-                toast("Ошибка скачивания: ${e.message ?: "сеть"}")
-            } finally {
-                dlg.dismiss()
-            }
-        }
+    /** Итог фоновой передачи: показываем сообщение и обновляем список. */
+    private val xferListener: (String) -> Unit = { msg ->
+        toast(msg)
+        if (::acc.isInitialized) reload()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        TransferQueue.listeners.add(xferListener)
+    }
+
+    override fun onStop() {
+        TransferQueue.listeners.remove(xferListener)
+        super.onStop()
     }
 
     companion object {

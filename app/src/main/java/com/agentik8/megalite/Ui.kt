@@ -27,6 +27,7 @@ open class BaseActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Diag.init(applicationContext)
+        TransferQueue.cleanupIfIdle(this)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     }
 
@@ -45,11 +46,24 @@ open class BaseActivity : Activity() {
         super.onDestroy()
     }
 
+    companion object {
+        @Volatile
+        var askedNotifications = false
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (AppLock.handleResult(this, requestCode, resultCode)) return
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /** Разрешение на уведомления (Android 13+) нужно, чтобы видеть ход передачи в шторке. Спрашиваем один раз за запуск. */
+    fun askNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || askedNotifications) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        askedNotifications = true
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7701)
     }
 
     fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

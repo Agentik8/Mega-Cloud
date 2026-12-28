@@ -97,6 +97,11 @@ class PreviewActivity : BaseActivity() {
             }
             name = src.name
             title = name
+            val external = handle == null
+            if ((external || src.size > BIG_PREVIEW) && !confirmOpen(src.name, src.size, external)) {
+                finish()
+                return
+            }
             Diag.log("просмотр: ссылка получена, размер ${src.size}, скачиваем")
             val dir = File(cacheDir, "preview").also { it.mkdirs() }
             val f = File(dir, "p_${System.nanoTime()}")
@@ -130,6 +135,21 @@ class PreviewActivity : BaseActivity() {
         }
     }
 
+    /** Внешняя ссылка или крупный файл: перед скачиванием и показом системными декодерами спрашиваем. */
+    private suspend fun confirmOpen(n: String, size: Long, external: Boolean): Boolean =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val msg = buildString {
+                append("«").append(n).append("», ").append(formatSize(size)).append(".\n\n")
+                if (external) append("Ссылка пришла извне. Файл будет скачан и показан средствами системы; открывайте только то, чему доверяете.")
+                else append("Файл большой: скачивание займёт время и трафик.")
+            }
+            val d = android.app.AlertDialog.Builder(this).setTitle("Открыть файл?").setMessage(msg).setCancelable(false)
+                .setPositiveButton("Открыть") { _, _ -> if (cont.isActive) cont.resume(true) { } }
+                .setNegativeButton("Отмена") { _, _ -> if (cont.isActive) cont.resume(false) { } }
+                .showSecure()
+            cont.invokeOnCancellation { runCatching { d.dismiss() } }
+        }
+
     private fun fail(msg: String) {
         root.removeAllViews()
         root.addView(
@@ -151,6 +171,8 @@ class PreviewActivity : BaseActivity() {
                 Kind.TEXT -> showText(f)
                 Kind.OTHER -> showOther()
             }
+        } catch (e: OutOfMemoryError) {
+            fail("Файл слишком большой для просмотра. Скачайте его на устройство.")
         } catch (e: Exception) {
             fail("Не удалось показать файл: ${e.message ?: "неподдерживаемый формат"}")
         }
@@ -351,6 +373,7 @@ class PreviewActivity : BaseActivity() {
 
     companion object {
         const val REQ_SAVE = 21
+        const val BIG_PREVIEW = 50L * 1024 * 1024
     }
 }
 

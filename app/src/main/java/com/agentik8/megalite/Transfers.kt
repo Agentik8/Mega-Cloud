@@ -220,7 +220,7 @@ fun BaseActivity.uploadFiles(acc: Active, uris: List<Uri>, target: Node, onFinis
         } catch (e: CancellationException) {
             toast("Подготовка отменена" + if (queued > 0) " (в очереди: $queued)" else "")
         } catch (e: Exception) {
-            Diag.log("загрузка: подготовка: ${e.javaClass.simpleName}: ${e.message}")
+            Diag.log("загрузка: подготовка: ${e.javaClass.simpleName}")
             toast("Не удалось подготовить файл: ${e.message ?: "ошибка"}")
         } finally {
             onFinished()

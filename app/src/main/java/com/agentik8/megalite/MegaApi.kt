@@ -462,7 +462,8 @@ class MegaApi {
 
     /** Перед переносом в корзину запоминаем исходную папку, чтобы файл можно было вернуть на место. */
     fun moveToTrash(s: Session, n: Node, trash: Node) {
-        if (n.parent.isNotBlank()) {
+        // без расшифрованных атрибутов запись стёрла бы имя файла, поэтому тогда папку не запоминаем
+        if (n.parent.isNotBlank() && n.attrs != null) {
             try {
                 writeAttrs(s, n, withAttrs(n) { it.put("rr", n.parent) })
             } catch (e: MegaException) {

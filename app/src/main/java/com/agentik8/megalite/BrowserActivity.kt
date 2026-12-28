@@ -359,6 +359,7 @@ class BrowserActivity : BaseActivity() {
         val searchItem = menu.add(0, 7, 0, "Поиск")
         val searchView = SearchView(this).apply {
             queryHint = "Поиск в текущей папке"
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setIconifiedByDefault(true)
             setOnQueryTextListener(object : SearchView.OnQueryTextListener {
                 override fun onQueryTextSubmit(query: String?): Boolean {
@@ -714,13 +715,21 @@ class BrowserActivity : BaseActivity() {
 
     /** Итог фоновой передачи: показываем сообщение и обновляем список. */
     private val xferListener: (String) -> Unit = { msg ->
+        seenFinished = TransferQueue.finishedCount
         toast(msg)
         if (::acc.isInitialized) reload()
     }
 
+    private var seenFinished = TransferQueue.finishedCount
+
     override fun onStart() {
         super.onStart()
         TransferQueue.listeners.add(xferListener)
+        // передача закончилась, пока экран был в фоне: список мог устареть
+        if (seenFinished != TransferQueue.finishedCount) {
+            seenFinished = TransferQueue.finishedCount
+            if (::acc.isInitialized) reload()
+        }
     }
 
     override fun onStop() {

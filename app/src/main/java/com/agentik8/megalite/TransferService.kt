@@ -44,6 +44,9 @@ object TransferQueue {
     private var running = false
     private var preparing = 0
 
+    /** Растёт после каждой завершённой серии передач: экран по нему понимает, что список мог устареть. */
+    @Volatile
+    var finishedCount = 0
     @Volatile
     var current: XferTask? = null
     @Volatile
@@ -241,7 +244,7 @@ class TransferService : Service() {
                     } catch (e: Exception) {
                         fail++
                         lastErr = e.message ?: "ошибка сети"
-                        Diag.log("передача: ${e.javaClass.simpleName}: ${e.message}")
+                        Diag.log("передача: ${e.javaClass.simpleName}")
                     } finally {
                         runCatching { t.cleanup() }
                     }
@@ -258,8 +261,9 @@ class TransferService : Service() {
                 lastErr?.let { append(". Последняя ошибка: $it") }
                 if (notes.isNotEmpty()) append(". ").append(notes.joinToString("; "))
             }
-            Diag.log("передача: $summary")
+            Diag.log("передача: готово $ok, ошибок $fail, отменено $cancelled")
             postDone(summary)
+            TransferQueue.finishedCount++
             TransferQueue.listeners.forEach { it(summary) }
             wake?.let { if (it.isHeld) it.release() }
             wake = null

@@ -244,6 +244,7 @@ object Repo {
     @Synchronized
     fun remove(ctx: Context, id: String): Boolean {
         TransferQueue.cancelAccount(id)
+        ThumbCache.purge(id)
         val wasActive = active?.id == id
         SecureStore.remove(ctx, id)
         if (wasActive) {

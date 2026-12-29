@@ -25,6 +25,8 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.SearchView
+import android.widget.GridView
+import android.widget.AbsListView
 import android.widget.TextView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import kotlinx.coroutines.CancellationException
@@ -46,6 +48,7 @@ class BrowserActivity : BaseActivity() {
     private var searchQuery: String = ""
     private var pendingSave: Node? = null
     private lateinit var list: ListView
+    private lateinit var grid: GridView
     private lateinit var empty: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var swipeRefresh: SwipeRefreshLayout
@@ -116,7 +119,6 @@ class BrowserActivity : BaseActivity() {
                 override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat())
             }
         }
-        var shown: String? = null
         val name = TextView(ctx).apply { textSize = 16f }
         val info = TextView(ctx).apply {
             textSize = 12f
@@ -139,24 +141,12 @@ class BrowserActivity : BaseActivity() {
         }
 
         fun bind(n: Node) {
-            shown = n.handle
-            thumb.visibility = View.GONE
-            thumb.setImageDrawable(null)
-            val kind0 = if (n.isFolder) null else kindOf(n.name)
-            if (n.fa != null && (kind0 == Kind.IMAGE || kind0 == Kind.VIDEO)) {
-                val key = acc.id + ":" + n.handle
-                val cached = thumbs.get(key)
-                if (cached != null) {
-                    thumb.setImageBitmap(cached)
-                    thumb.visibility = View.VISIBLE
-                } else if (key !in thumbFailed && thumbPending.add(key)) {
-                    loadThumb(acc, n, key) { bmp ->
-                        if (shown == n.handle) {
-                            thumb.setImageBitmap(bmp)
-                            thumb.visibility = View.VISIBLE
-                        }
-                    }
-                }
+            val hasThumb = applyThumb(n, thumb)
+            badge.visibility = if (hasThumb) View.INVISIBLE else View.VISIBLE
+            if (hasThumb) {
+                name.text = n.name
+                info.text = "${formatSize(n.size)} • ${formatDate(n.ts)}"
+                return
             }
             val kind = if (n.isFolder) null else kindOf(n.name)
             if (n.isFolder || kind == Kind.IMAGE || kind == Kind.VIDEO) {
@@ -182,36 +172,149 @@ class BrowserActivity : BaseActivity() {
         }
     }
 
-    // Миниатюры хранятся только в памяти (на диск не пишутся) и стираются при смене аккаунта
-    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
-    }
-    private val thumbFailed = HashSet<String>()
     private val thumbPending = HashSet<String>()
     private val thumbGate = kotlinx.coroutines.sync.Semaphore(3)
 
-    private fun loadThumb(a: Active, n: Node, key: String, done: (android.graphics.Bitmap) -> Unit) {
+    /** Запрашивает миниатюру с сервера, если её нет в памяти; после загрузки перерисовывает список и плитки. */
+    private fun requestThumb(n: Node) {
+        val a = acc
+        val key = ThumbCache.key(a.id, n.handle)
+        if (ThumbCache.cache.get(key) != null || key in ThumbCache.failed || !thumbPending.add(key)) return
         scope.launch {
             try {
                 val bmp = withContext(Dispatchers.IO) {
                     thumbGate.withPermit {
                         val raw = a.api.fetchThumbnail(n) ?: return@withPermit null
-                        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                        val b = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                        if (b == null) Diag.log("миниатюра: не удалось декодировать ${raw.size} байт")
+                        b
                     }
                 }
-                if (bmp == null) thumbFailed.add(key)
-                else if (::acc.isInitialized && acc.id == a.id) {
-                    thumbs.put(key, bmp)
-                    done(bmp)
+                if (bmp == null) ThumbCache.failed.add(key)
+                else {
+                    ThumbCache.cache.put(key, bmp)
+                    notifyViews()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                thumbFailed.add(key)
+                ThumbCache.failed.add(key)
                 Diag.log("миниатюра: ${e.javaClass.simpleName}")
             } finally {
                 thumbPending.remove(key)
             }
+        }
+    }
+
+    /** Показывает миниатюру в ImageView, если она есть; иначе запрашивает. Возвращает true, если показана. */
+    private fun applyThumb(n: Node, iv: android.widget.ImageView): Boolean {
+        iv.setImageDrawable(null)
+        iv.visibility = View.GONE
+        val kind = if (n.isFolder) null else kindOf(n.name)
+        if (n.fa == null || (kind != Kind.IMAGE && kind != Kind.VIDEO)) return false
+        val bmp = ThumbCache.cache.get(ThumbCache.key(acc.id, n.handle))
+        if (bmp != null) {
+            iv.setImageBitmap(bmp)
+            iv.visibility = View.VISIBLE
+            return true
+        }
+        requestThumb(n)
+        return false
+    }
+
+    private fun notifyViews() {
+        notifyViews()
+        gridAdapter.notifyDataSetChanged()
+    }
+
+    private var tiles = false
+
+    private fun applyMode() {
+        list.visibility = if (tiles) View.GONE else View.VISIBLE
+        grid.visibility = if (tiles) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleTiles() {
+        tiles = !tiles
+        getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("tiles", tiles).apply()
+        applyMode()
+        invalidateOptionsMenu()
+    }
+
+    private val tileSide: Int
+        get() {
+            val w = resources.displayMetrics.widthPixels
+            val cols = if (w / resources.displayMetrics.density > 600) 4 else 3
+            return w / cols
+        }
+
+    private inner class TileHolder(ctx: Context, side: Int) {
+        val bg = View(ctx).apply { setBackgroundColor(Color.argb(40, 128, 128, 128)) }
+        val badge = TextView(ctx).apply {
+            gravity = Gravity.CENTER
+            setSingleLine()
+        }
+        val thumb = android.widget.ImageView(ctx).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        val caption = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+        }
+        val root = FrameLayout(ctx).apply {
+            val pad = dp(1)
+            addView(bg, FrameLayout.LayoutParams(side - 2 * pad, side - 2 * pad, Gravity.CENTER))
+            addView(thumb, FrameLayout.LayoutParams(side - 2 * pad, side - 2 * pad, Gravity.CENTER))
+            addView(badge, FrameLayout.LayoutParams(dp(64), dp(48), Gravity.CENTER))
+            addView(caption, FrameLayout.LayoutParams(side - 2 * pad, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            layoutParams = AbsListView.LayoutParams(side, side)
+            tag = this@TileHolder
+        }
+
+        fun bind(n: Node) {
+            caption.text = n.name
+            val kind = if (n.isFolder) null else kindOf(n.name)
+            if (applyThumb(n, thumb)) {
+                badge.visibility = View.GONE
+                return
+            }
+            badge.visibility = View.VISIBLE
+            if (n.isFolder || kind == Kind.IMAGE || kind == Kind.VIDEO) {
+                badge.background = null
+                badge.textSize = 36f
+                badge.text = when {
+                    n.isFolder -> "\uD83D\uDCC1"
+                    kind == Kind.IMAGE -> "\uD83D\uDDBC"
+                    else -> "\uD83C\uDFAC"
+                }
+            } else {
+                val ext = extOf(n.name)
+                val label = if (ext.isEmpty()) "FILE" else ext.uppercase().take(5)
+                badge.background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(badgeColor(ext))
+                }
+                badge.setTextColor(Color.WHITE)
+                badge.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                badge.textSize = if (label.length <= 4) 18f else 14f
+                badge.text = label
+            }
+        }
+    }
+
+    private val gridAdapter = object : BaseAdapter() {
+        override fun getCount() = items.size
+        override fun getItem(position: Int): Any = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val h = (convertView?.tag as? TileHolder) ?: TileHolder(this@BrowserActivity, tileSide)
+            h.bind(items[position])
+            return h.root
         }
     }
 
@@ -243,6 +346,21 @@ class BrowserActivity : BaseActivity() {
             actionsFor(items[pos])
             true
         }
+        grid = GridView(this).apply {
+            numColumns = if (resources.displayMetrics.widthPixels / resources.displayMetrics.density > 600) 4 else 3
+            horizontalSpacing = 0
+            verticalSpacing = 0
+            stretchMode = GridView.NO_STRETCH
+            setPadding(0, 0, 0, dp(80))
+            clipToPadding = false
+            adapter = gridAdapter
+            setOnItemClickListener { _, _, pos, _ -> onItem(items[pos]) }
+            setOnItemLongClickListener { _, _, pos, _ ->
+                actionsFor(items[pos])
+                true
+            }
+        }
+        tiles = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("tiles", false)
         empty = TextView(this).apply {
             text = "Здесь пусто"
             gravity = Gravity.CENTER
@@ -261,6 +379,8 @@ class BrowserActivity : BaseActivity() {
         }
         val frame = FrameLayout(this)
         frame.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        applyMode()
         frame.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         frame.addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         val uploadButton = TextView(this).apply {
@@ -289,7 +409,7 @@ class BrowserActivity : BaseActivity() {
             setColorSchemeColors(Color.rgb(220, 40, 48))
             setOnRefreshListener { reload() }
             // SwipeRefresh не видит прокрутку списка внутри контейнера: сообщаем ему сами
-            setOnChildScrollUpCallback { _, _ -> list.canScrollVertically(-1) }
+            setOnChildScrollUpCallback { _, _ -> (if (tiles) grid else list).canScrollVertically(-1) }
             addView(content)
         }
         setContentView(swipeRefresh)
@@ -310,6 +430,7 @@ class BrowserActivity : BaseActivity() {
     private fun current(): Node? = stack.lastOrNull()?.let { Repo.node(it) }
 
     private fun reload() {
+        ThumbCache.failed.clear()
         spinner.visibility = View.VISIBLE
         scope.launch {
             try {
@@ -393,7 +514,7 @@ class BrowserActivity : BaseActivity() {
     private fun applyFilter() {
         val q = searchQuery.trim()
         items = if (q.isEmpty()) folderItems else folderItems.filter { it.name.contains(q, ignoreCase = true) }
-        adapter.notifyDataSetChanged()
+        notifyViews()
         empty.text = if (folderItems.isEmpty()) "Здесь пусто" else "Ничего не найдено"
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
@@ -454,6 +575,7 @@ class BrowserActivity : BaseActivity() {
         }
         menu.add(0, 8, 5, "Журнал").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 11, 3, "Сортировка").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        menu.add(0, 12, 3, if (tiles) "Вид: списком" else "Вид: плитками").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         menu.add(0, 10, 5, "Вести журнал").apply {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
@@ -481,6 +603,7 @@ class BrowserActivity : BaseActivity() {
                 toast(if (on) "Журнал включён" else "Журнал выключен, записанное стёрто")
             }
             11 -> chooseSort()
+            12 -> toggleTiles()
             6 -> confirm("Выйти из аккаунта?", "Данные этого аккаунта будут удалены с устройства. Другие аккаунты останутся.") {
                 removeAccountAndContinue(acc.id)
             }

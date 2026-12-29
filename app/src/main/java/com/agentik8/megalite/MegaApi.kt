@@ -285,14 +285,21 @@ class MegaApi {
      */
     fun fetchThumbnail(n: Node): ByteArray? {
         val fa = n.fa ?: return null
+        val types = fa.split('/').mapNotNull { Regex("^\\d+:(\\d+)\\*").find(it.trim())?.groupValues?.get(1) }.joinToString(",")
         val h = fa.split('/').mapNotNull {
             val m = Regex("^\\d+:0\\*([A-Za-z0-9_-]{11})$").find(it.trim())
             m?.groupValues?.get(1)
-        }.firstOrNull() ?: return null
+        }.firstOrNull() ?: run {
+            Diag.log("миниатюра: у файла нет типа 0, есть: $types")
+            return null
+        }
         val hb = Crypto.unb64(h)
         if (hb.size != 8) return null
         val r = obj(JSONObject().put("a", "ufa").put("fah", h).put("ssl", 2).put("r", 1))
-        val base = r.optString("p").takeIf { it.isNotBlank() } ?: return null
+        val base = r.optString("p").takeIf { it.isNotBlank() } ?: run {
+            Diag.log("миниатюра: сервер не дал адрес")
+            return null
+        }
         val conn = open("$base/0")
         try {
             conn.requestMethod = "POST"
@@ -301,10 +308,16 @@ class MegaApi {
             conn.outputStream.use { it.write(hb) }
             if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
             val body = conn.inputStream.use { it.readNBytes(300_000) }
-            if (body.size < 12) return null
+            if (body.size < 12) {
+                Diag.log("миниатюра: короткий ответ ${body.size}")
+                return null
+            }
             val len = (body[8].toInt() and 255) or ((body[9].toInt() and 255) shl 8) or
                 ((body[10].toInt() and 255) shl 16) or ((body[11].toInt() and 255) shl 24)
-            if (len <= 0 || len > body.size - 12) return null
+            if (len <= 0 || len > body.size - 12) {
+                Diag.log("миниатюра: неверная длина $len из ${body.size}")
+                return null
+            }
             val enc = body.copyOfRange(12, 12 + len)
             val padded = if (enc.size % 16 == 0) enc else enc.copyOf((enc.size + 15) / 16 * 16)
             return Crypto.cbcZeroIv(n.aesKey, padded, false)

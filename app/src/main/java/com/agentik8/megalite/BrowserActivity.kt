@@ -223,7 +223,7 @@ class BrowserActivity : BaseActivity() {
     }
 
     private fun notifyViews() {
-        notifyViews()
+        adapter.notifyDataSetChanged()
         gridAdapter.notifyDataSetChanged()
     }
 

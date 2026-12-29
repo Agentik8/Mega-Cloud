@@ -26,6 +26,8 @@ class Node(
 ) {
     /** Расшифрованные атрибуты узла целиком: при переименовании и пометке для восстановления прочие поля сохраняются. */
     var attrs: JSONObject? = null
+    /** Поле fa: ссылки на миниатюру (тип 0) и крупный предпросмотр (тип 1), которые MEGA хранит отдельно от файла. */
+    var fa: String? = null
     /** Папка, из которой узел убрали в корзину (атрибут rr, его же ставит веб-версия). */
     val restoreTo: String? get() = attrs?.optString("rr")?.takeIf { it.isNotBlank() }
     val isFolder get() = type != 0
@@ -257,6 +259,7 @@ class MegaApi {
                     val attrs = Crypto.decryptAttr(o.optString("a"), tmp.aesKey)
                     if (attrs == null) noAttr++
                     tmp.attrs = attrs
+                    tmp.fa = o.optString("fa").takeIf { it.isNotBlank() }
                     tmp.name = attrs?.optString("n")?.takeIf { it.isNotBlank() } ?: "(без имени)"
                     out.add(tmp)
                 }
@@ -275,6 +278,40 @@ class MegaApi {
     }
 
     // ---------- Скачивание ----------
+
+    /**
+     * Миниатюра с сервера MEGA отдельным запросом (атрибут файла типа 0), сам файл не скачивается.
+     * Возвращает расшифрованные байты JPEG или null, если у файла миниатюры нет.
+     */
+    fun fetchThumbnail(n: Node): ByteArray? {
+        val fa = n.fa ?: return null
+        val h = fa.split('/').mapNotNull {
+            val m = Regex("^\\d+:0\\*([A-Za-z0-9_-]{11})$").find(it.trim())
+            m?.groupValues?.get(1)
+        }.firstOrNull() ?: return null
+        val hb = Crypto.unb64(h)
+        if (hb.size != 8) return null
+        val r = obj(JSONObject().put("a", "ufa").put("fah", h).put("ssl", 2).put("r", 1))
+        val base = r.optString("p").takeIf { it.isNotBlank() } ?: return null
+        val conn = open("$base/0")
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(hb.size)
+            conn.outputStream.use { it.write(hb) }
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            val body = conn.inputStream.use { it.readNBytes(300_000) }
+            if (body.size < 12) return null
+            val len = (body[8].toInt() and 255) or ((body[9].toInt() and 255) shl 8) or
+                ((body[10].toInt() and 255) shl 16) or ((body[11].toInt() and 255) shl 24)
+            if (len <= 0 || len > body.size - 12) return null
+            val enc = body.copyOfRange(12, 12 + len)
+            val padded = if (enc.size % 16 == 0) enc else enc.copyOf((enc.size + 15) / 16 * 16)
+            return Crypto.cbcZeroIv(n.aesKey, padded, false)
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     fun sourceForNode(n: Node): DlSource {
         val r = obj(JSONObject().put("a", "g").put("g", 1).put("ssl", 2).put("n", n.handle))

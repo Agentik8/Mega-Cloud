@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -107,6 +108,15 @@ class BrowserActivity : BaseActivity() {
             gravity = Gravity.CENTER
             setSingleLine()
         }
+        val thumb = android.widget.ImageView(ctx).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat())
+            }
+        }
+        var shown: String? = null
         val name = TextView(ctx).apply { textSize = 16f }
         val info = TextView(ctx).apply {
             textSize = 12f
@@ -116,7 +126,10 @@ class BrowserActivity : BaseActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(10))
-            addView(badge, LinearLayout.LayoutParams(dp(48), dp(36)).apply { rightMargin = dp(12) })
+            addView(android.widget.FrameLayout(ctx).apply {
+                addView(badge, android.widget.FrameLayout.LayoutParams(dp(48), dp(36)))
+                addView(thumb, android.widget.FrameLayout.LayoutParams(dp(48), dp(36)))
+            }, LinearLayout.LayoutParams(dp(48), dp(36)).apply { rightMargin = dp(12) })
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(name)
@@ -126,6 +139,25 @@ class BrowserActivity : BaseActivity() {
         }
 
         fun bind(n: Node) {
+            shown = n.handle
+            thumb.visibility = View.GONE
+            thumb.setImageDrawable(null)
+            val kind0 = if (n.isFolder) null else kindOf(n.name)
+            if (n.fa != null && (kind0 == Kind.IMAGE || kind0 == Kind.VIDEO)) {
+                val key = acc.id + ":" + n.handle
+                val cached = thumbs.get(key)
+                if (cached != null) {
+                    thumb.setImageBitmap(cached)
+                    thumb.visibility = View.VISIBLE
+                } else if (key !in thumbFailed && thumbPending.add(key)) {
+                    loadThumb(acc, n, key) { bmp ->
+                        if (shown == n.handle) {
+                            thumb.setImageBitmap(bmp)
+                            thumb.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            }
             val kind = if (n.isFolder) null else kindOf(n.name)
             if (n.isFolder || kind == Kind.IMAGE || kind == Kind.VIDEO) {
                 // папки, фото и видео оформлены как раньше
@@ -147,6 +179,39 @@ class BrowserActivity : BaseActivity() {
             }
             name.text = n.name
             info.text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+        }
+    }
+
+    // Миниатюры хранятся только в памяти (на диск не пишутся) и стираются при смене аккаунта
+    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+    private val thumbFailed = HashSet<String>()
+    private val thumbPending = HashSet<String>()
+    private val thumbGate = kotlinx.coroutines.sync.Semaphore(3)
+
+    private fun loadThumb(a: Active, n: Node, key: String, done: (android.graphics.Bitmap) -> Unit) {
+        scope.launch {
+            try {
+                val bmp = withContext(Dispatchers.IO) {
+                    thumbGate.withPermit {
+                        val raw = a.api.fetchThumbnail(n) ?: return@withPermit null
+                        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                    }
+                }
+                if (bmp == null) thumbFailed.add(key)
+                else if (::acc.isInitialized && acc.id == a.id) {
+                    thumbs.put(key, bmp)
+                    done(bmp)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                thumbFailed.add(key)
+                Diag.log("миниатюра: ${e.javaClass.simpleName}")
+            } finally {
+                thumbPending.remove(key)
+            }
         }
     }
 

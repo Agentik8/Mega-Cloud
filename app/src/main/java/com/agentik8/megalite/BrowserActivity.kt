@@ -145,7 +145,7 @@ class BrowserActivity : BaseActivity() {
             badge.visibility = if (hasThumb) View.INVISIBLE else View.VISIBLE
             if (hasThumb) {
                 name.text = n.name
-                info.text = "${formatSize(n.size)} • ${formatDate(n.ts)}"
+                info.text = "${formatSize(n.size)} • ${formatDateTime(n.ts)}"
                 return
             }
             val kind = if (n.isFolder) null else kindOf(n.name)
@@ -168,7 +168,7 @@ class BrowserActivity : BaseActivity() {
                 badge.text = label
             }
             name.text = n.name
-            info.text = if (n.isFolder) "" else "${formatSize(n.size)} • ${formatDate(n.ts)}"
+            info.text = if (n.isFolder) formatDateTime(n.ts) else "${formatSize(n.size)} • ${formatDateTime(n.ts)}"
         }
     }
 
@@ -258,13 +258,24 @@ class BrowserActivity : BaseActivity() {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
         }
-        val caption = TextView(ctx).apply {
+        val captionName = TextView(ctx).apply {
             textSize = 12f
             setTextColor(Color.WHITE)
-            maxLines = 2
+            setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }
+        val captionDate = TextView(ctx).apply {
+            textSize = 10f
+            setTextColor(Color.argb(210, 255, 255, 255))
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val caption = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.argb(150, 0, 0, 0))
             setPadding(dp(6), dp(3), dp(6), dp(3))
+            addView(captionName)
+            addView(captionDate)
         }
         val root = FrameLayout(ctx).apply {
             val pad = dp(1)
@@ -277,7 +288,8 @@ class BrowserActivity : BaseActivity() {
         }
 
         fun bind(n: Node) {
-            caption.text = n.name
+            captionName.text = n.name
+            captionDate.text = formatDateTime(n.ts)
             val kind = if (n.isFolder) null else kindOf(n.name)
             if (applyThumb(n, thumb)) {
                 badge.visibility = View.GONE

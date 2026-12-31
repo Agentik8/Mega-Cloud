@@ -350,7 +350,8 @@ class BrowserActivity : BaseActivity() {
             numColumns = if (resources.displayMetrics.widthPixels / resources.displayMetrics.density > 600) 4 else 3
             horizontalSpacing = 0
             verticalSpacing = 0
-            stretchMode = GridView.NO_STRETCH
+            columnWidth = tileSide
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
             setPadding(0, 0, 0, dp(80))
             clipToPadding = false
             adapter = gridAdapter
@@ -451,6 +452,8 @@ class BrowserActivity : BaseActivity() {
                     storageProgress.progress = 0
                 }
                 Diag.log("список: в корне элементов ${Repo.root?.let { Repo.children(it).size } ?: -1}")
+                val media = Repo.root?.let { r -> Repo.children(r).filter { !it.isFolder && kindOf(it.name).let { k -> k == Kind.IMAGE || k == Kind.VIDEO } } }.orEmpty()
+                Diag.log("миниатюры: фото и видео в корне ${media.size}, с миниатюрой на сервере ${media.count { it.fa != null }}")
                 stack.retainAll { Repo.node(it) != null }
                 if (stack.isEmpty()) Repo.root?.let { stack.add(it.handle) }
                 show()

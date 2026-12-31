@@ -471,7 +471,42 @@ class MegaApi {
         Diag.log("загрузка: ответ сервера ${res.javaClass.simpleName}, новых узлов ${created?.length() ?: -1}" +
             (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: "") +
             if (replace != null) ", замена: " + (if (accepted) "принята" else "нет") else "")
+        created?.optJSONObject(0)?.optString("h")?.takeIf { it.isNotBlank() }?.let { attachThumbnail(file, name, key, it) }
         return accepted
+    }
+
+    /**
+     * Создаёт и отправляет миниатюру (атрибут файла типа 0), как это делает веб-версия.
+     * Ошибка здесь не должна ломать загрузку: файл уже в облаке.
+     */
+    private fun attachThumbnail(file: File, name: String, key: ByteArray, nodeHandle: String) {
+        try {
+            val jpg = Thumbnailer.make(file, name) ?: return
+            val padded = jpg.copyOf((jpg.size + 15) / 16 * 16)
+            val enc = Crypto.cbcZeroIv(key, padded, true)
+            val r = obj(JSONObject().put("a", "ufa").put("s", enc.size).put("ssl", 2))
+            val base = r.optString("p").takeIf { it.isNotBlank() } ?: return
+            val conn = open(base)
+            val handle: ByteArray
+            try {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(enc.size)
+                conn.outputStream.use { it.write(enc) }
+                if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+                handle = conn.inputStream.use { it.readNBytes(64) }
+            } finally {
+                conn.disconnect()
+            }
+            if (handle.size != 8) {
+                Diag.log("миниатюра: загрузка отклонена, ответ ${handle.size} байт")
+                return
+            }
+            call(JSONObject().put("a", "pfa").put("n", nodeHandle).put("fa", "0*" + Crypto.b64(handle)))
+            Diag.log("миниатюра: создана и прикреплена, ${jpg.size} байт")
+        } catch (e: Exception) {
+            Diag.log("миниатюра: не удалось прикрепить (${e.javaClass.simpleName})")
+        }
     }
 
     // ---------- Операции с узлами ----------

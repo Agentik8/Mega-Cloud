@@ -41,7 +41,8 @@ object Diag {
     }
 
     private val redactions = listOf(
-        Regex("https?://\\S+") to "<адрес>",
+        Regex("[A-Za-z][A-Za-z0-9+.-]*://\\S+") to "<адрес>",
+        Regex("(/[\\w.@=-]+){2,}") to "<путь>",
         Regex("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+") to "<email>",
         Regex("[A-Za-z0-9_-]{16,}") to "<токен>"
     )

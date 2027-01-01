@@ -120,7 +120,9 @@ class LoginActivity : BaseActivity() {
                 text = "Копировать журнал"
                 setOnClickListener {
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()).also {
+                    it.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                })
                     toast("Журнал скопирован")
                 }
             })
@@ -172,7 +174,7 @@ class LoginActivity : BaseActivity() {
                 refreshLog()
             } catch (ex: Exception) {
                 setBusy(false)
-                Diag.log("вход: ошибка ${ex.javaClass.simpleName}: ${ex.message}")
+                Diag.log("вход: ошибка ${ex.javaClass.simpleName}")
                 error.text = "Не удалось войти: ${ex.message ?: "ошибка сети"}"
                 refreshLog()
             }

@@ -185,6 +185,13 @@ class BrowserActivity : BaseActivity() {
                 val bmp = withContext(Dispatchers.IO) {
                     thumbGate.withPermit {
                         val raw = a.api.fetchThumbnail(n) ?: return@withPermit null
+                        // миниатюра приходит с сервера: слишком большие размеры отвергаем, чтобы не исчерпать память
+                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                        if (bounds.outWidth !in 1..1024 || bounds.outHeight !in 1..1024) {
+                            Diag.log("миниатюра: недопустимый размер изображения")
+                            return@withPermit null
+                        }
                         val b = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
                         if (b == null) Diag.log("миниатюра: не удалось декодировать ${raw.size} байт")
                         b
@@ -197,6 +204,8 @@ class BrowserActivity : BaseActivity() {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: OutOfMemoryError) {
+                ThumbCache.failed.add(key)
             } catch (e: Exception) {
                 ThumbCache.failed.add(key)
                 Diag.log("миниатюра: ${e.javaClass.simpleName}")
@@ -232,6 +241,17 @@ class BrowserActivity : BaseActivity() {
     private fun applyMode() {
         list.visibility = if (tiles) View.GONE else View.VISIBLE
         grid.visibility = if (tiles) View.VISIBLE else View.GONE
+    }
+
+    private fun gridColumns() = if (resources.displayMetrics.widthPixels / resources.displayMetrics.density > 600) 4 else 3
+
+    /** После поворота экрана пересчитываем число колонок и размер плиток. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::grid.isInitialized) return
+        grid.numColumns = gridColumns()
+        grid.columnWidth = tileSide
+        grid.adapter = gridAdapter // сбрасывает переиспользуемые плитки старого размера
     }
 
     private fun toggleTiles() {
@@ -359,7 +379,7 @@ class BrowserActivity : BaseActivity() {
             true
         }
         grid = GridView(this).apply {
-            numColumns = if (resources.displayMetrics.widthPixels / resources.displayMetrics.density > 600) 4 else 3
+            numColumns = gridColumns()
             horizontalSpacing = 0
             verticalSpacing = 0
             columnWidth = tileSide
@@ -478,7 +498,7 @@ class BrowserActivity : BaseActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Diag.log("список: ошибка ${e.javaClass.simpleName}: ${e.message}")
+                Diag.log("список: ошибка ${e.javaClass.simpleName}")
                 toast("Не удалось загрузить список: ${e.message ?: "ошибка сети"}")
             } finally {
                 spinner.visibility = View.GONE
@@ -595,6 +615,10 @@ class BrowserActivity : BaseActivity() {
             isCheckable = true
             setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         }
+        menu.add(0, 13, 5, "Обновлять активность других аккаунтов").apply {
+            isCheckable = true
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        }
         menu.add(0, 6, 6, "Выйти из аккаунта").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
@@ -602,6 +626,7 @@ class BrowserActivity : BaseActivity() {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         menu.findItem(5)?.isChecked = AppLock.enabled(this)
         menu.findItem(10)?.isChecked = Diag.isEnabled()
+        menu.findItem(13)?.isChecked = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("touch_on", true)
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -618,6 +643,12 @@ class BrowserActivity : BaseActivity() {
                 toast(if (on) "Журнал включён" else "Журнал выключен, записанное стёрто")
             }
             11 -> chooseSort()
+            13 -> {
+                val p = getSharedPreferences("settings", Context.MODE_PRIVATE)
+                val on = !p.getBoolean("touch_on", true)
+                p.edit().putBoolean("touch_on", on).apply()
+                toast(if (on) "При запуске будут обновляться и другие аккаунты" else "Другие аккаунты при запуске не трогаем (для MEGA они не будут считаться активными)")
+            }
             12 -> toggleTiles()
             6 -> confirm("Выйти из аккаунта?", "Данные этого аккаунта будут удалены с устройства. Другие аккаунты останутся.") {
                 removeAccountAndContinue(acc.id)

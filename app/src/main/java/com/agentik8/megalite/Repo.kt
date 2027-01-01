@@ -266,6 +266,7 @@ object Repo {
      * ничего не меняют и не удаляют. Не чаще раза в час.
      */
     fun touchOthers(ctx: Context) {
+        if (!ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("touch_on", true)) return
         val now = System.currentTimeMillis()
         synchronized(this) {
             if (now - lastTouch < 3_600_000L) return

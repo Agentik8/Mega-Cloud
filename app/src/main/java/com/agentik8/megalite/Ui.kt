@@ -86,7 +86,9 @@ open class BaseActivity : Activity() {
             .setView(sv)
             .setPositiveButton("Копировать") { _, _ ->
                 val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()))
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("log", Diag.read()).also {
+                    it.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                })
                 toast("Журнал скопирован")
             }
             .setNeutralButton("Очистить") { _, _ -> Diag.clear(); toast("Журнал очищен") }

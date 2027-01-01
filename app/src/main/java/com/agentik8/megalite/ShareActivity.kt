@@ -125,7 +125,7 @@ class ShareActivity : BaseActivity() {
                 Diag.log("приём: ошибка MEGA ${e.code}")
                 toast(e.message ?: "Ошибка")
             } catch (e: Exception) {
-                Diag.log("приём: ${e.javaClass.simpleName}: ${e.message}")
+                Diag.log("приём: ${e.javaClass.simpleName}")
                 toast("Не удалось загрузить список: ${e.message ?: "ошибка сети"}")
             } finally {
                 spinner.visibility = View.GONE

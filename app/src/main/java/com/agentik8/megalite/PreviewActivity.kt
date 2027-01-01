@@ -130,7 +130,7 @@ class PreviewActivity : BaseActivity() {
             Diag.log("просмотр: ошибка MEGA ${e.code}")
             fail((e.message ?: "Ошибка MEGA") + "\n\nПодробности: меню «⋮» → «Журнал» в списке файлов.")
         } catch (e: Exception) {
-            Diag.log("просмотр: ${e.javaClass.simpleName}: ${e.message}")
+            Diag.log("просмотр: ${e.javaClass.simpleName}")
             fail("Не удалось открыть файл: ${e.message ?: "ошибка сети"}")
         }
     }

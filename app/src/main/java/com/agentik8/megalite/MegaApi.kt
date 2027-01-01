@@ -311,7 +311,7 @@ class MegaApi {
             conn.setFixedLengthStreamingMode(hb.size)
             conn.outputStream.use { it.write(hb) }
             if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-            val body = conn.inputStream.use { it.readNBytes(300_000) }
+            val body = conn.inputStream.use { readLimited(it, 300_000) }
             if (body.size < 12) {
                 Diag.log("миниатюра: короткий ответ ${body.size}")
                 return null
@@ -328,6 +328,18 @@ class MegaApi {
         } finally {
             conn.disconnect()
         }
+    }
+
+    /** Читает не больше max байт. Замена InputStream.readNBytes, которого нет в старых версиях Android. */
+    private fun readLimited(ins: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (out.size() < max) {
+            val n = ins.read(buf, 0, minOf(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     fun sourceForNode(n: Node): DlSource {
@@ -502,7 +514,7 @@ class MegaApi {
                 conn.setFixedLengthStreamingMode(enc.size)
                 conn.outputStream.use { it.write(enc) }
                 if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-                handle = conn.inputStream.use { it.readNBytes(64) }
+                handle = conn.inputStream.use { readLimited(it, 64) }
             } finally {
                 conn.disconnect()
             }

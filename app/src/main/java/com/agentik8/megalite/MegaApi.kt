@@ -456,7 +456,11 @@ class MegaApi {
         fun put(withOv: Boolean): Any {
             val nn = JSONObject(node.toString())
             if (withOv && replace != null) nn.put("ov", replace.handle)
-            return call(JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(nn)))
+            val cmd = JSONObject().put("a", "p").put("t", parent.handle).put("n", JSONArray().put(nn))
+            // vb=1 (параметр из SDK MEGA) принудительно сохраняет старую версию, даже если в аккаунте версии отключены:
+            // иначе сервер в таком случае отправляет прежний файл в корзину
+            if (withOv && replace != null) cmd.put("vb", 1)
+            return call(cmd)
         }
         var accepted = true
         val res = if (replace == null) put(false) else try {

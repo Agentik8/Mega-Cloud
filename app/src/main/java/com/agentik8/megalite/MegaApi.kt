@@ -476,7 +476,39 @@ class MegaApi {
             (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: "") +
             if (replace != null) ", замена: " + (if (accepted) "принята" else "нет") else "")
         created?.optJSONObject(0)?.optString("h")?.takeIf { it.isNotBlank() }?.let { attachThumbnail(file, name, key, it) }
+        if (replace != null && accepted) diagnoseReplace(s, replace, created?.optJSONObject(0)?.optString("h"))
         return accepted
+    }
+
+    /** Диагностика замены: где оказался старый узел и включены ли версии в аккаунте. Имён и ключей в журнал не пишем. */
+    private fun diagnoseReplace(s: Session, old: Node, newHandle: String?) {
+        try {
+            val all = fetchNodes(s)
+            val byH = all.associateBy { it.handle }
+            val o = byH[old.handle]
+            val nw = newHandle?.let { byH[it] }
+            val where = when {
+                o == null -> "узла нет (удалён)"
+                byH[o.parent]?.type == 4 -> "в корзине"
+                byH[o.parent]?.type == 0 -> "версия (родитель — файл)"
+                else -> "на месте, тип родителя ${byH[o.parent]?.type}"
+            }
+            Diag.log("замена: старый узел — $where; новый ${if (nw == null) "не найден" else "найден, родитель тип ${byH[nw.parent]?.type}"}")
+        } catch (e: Exception) {
+            Diag.log("замена: проверка не удалась (${e.javaClass.simpleName})")
+        }
+        try {
+            val r = call(JSONObject().put("a", "uga").put("u", s.userHandle).put("ua", "^!dv").put("v", 1))
+            Diag.log("замена: настройка версий в аккаунте: " + when (r) {
+                is JSONObject -> "задана (" + r.optString("av").length + " симв.)"
+                is Int -> "код $r"
+                else -> r.javaClass.simpleName
+            })
+        } catch (e: MegaException) {
+            Diag.log("замена: настройка версий: код ${e.code} (обычно -9 = не задана, версии включены)")
+        } catch (e: Exception) {
+            Diag.log("замена: настройка версий не прочитана (${e.javaClass.simpleName})")
+        }
     }
 
     /**

@@ -476,12 +476,34 @@ class MegaApi {
             (created?.optJSONObject(0)?.let { ", тип ${it.optInt("t")}, родитель совпал ${it.optString("p") == parent.handle}" } ?: "") +
             if (replace != null) ", замена: " + (if (accepted) "принята" else "нет") else "")
         created?.optJSONObject(0)?.optString("h")?.takeIf { it.isNotBlank() }?.let { attachThumbnail(file, name, key, it) }
-        if (replace != null && accepted) diagnoseReplace(s, replace, created?.optJSONObject(0)?.optString("h"))
+        if (replace != null && accepted) diagnoseReplace(s, replace, created?.optJSONObject(0))
         return accepted
     }
 
     /** Диагностика замены: где оказался старый узел и включены ли версии в аккаунте. Имён и ключей в журнал не пишем. */
-    private fun diagnoseReplace(s: Session, old: Node, newHandle: String?) {
+    private fun diagnoseReplace(s: Session, old: Node, newNode: JSONObject?) {
+        val newHandle = newNode?.optString("h")
+        try {
+            newNode?.let { Diag.log("замена: поля нового узла: " + it.keys().asSequence().toList().sorted().joinToString(",")) }
+            val raw = obj(JSONObject().put("a", "f").put("c", 1).put("r", 1))
+            val parts = raw.keys().asSequence().toList().sorted().joinToString(",") { k ->
+                val v = raw.opt(k)
+                if (v is JSONArray) "$k[${v.length()}]" else k
+            }
+            val arr = raw.optJSONArray("f") ?: JSONArray()
+            var hasOld = false
+            var underNew = 0
+            var withOvKey = 0
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("h") == old.handle) hasOld = true
+                if (newHandle != null && o.optString("p") == newHandle) underNew++
+                if (o.has("ov") || o.has("fv")) withOvKey++
+            }
+            Diag.log("замена: ответ списка: $parts; старый узел в ответе: $hasOld; узлов под новым: $underNew; с полем ov/fv: $withOvKey")
+        } catch (e: Exception) {
+            Diag.log("замена: сырой список не прочитан (${e.javaClass.simpleName})")
+        }
         try {
             val all = fetchNodes(s)
             val byH = all.associateBy { it.handle }

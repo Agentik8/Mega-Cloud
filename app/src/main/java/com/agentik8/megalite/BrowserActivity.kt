@@ -168,7 +168,7 @@ class BrowserActivity : BaseActivity() {
                 badge.text = label
             }
             name.text = n.name
-            info.text = if (n.isFolder) formatDateTime(n.ts) else "${formatSize(n.size)} • ${formatDateTime(n.ts)}"
+            info.text = "${formatSize(Repo.folderSize(n))} • ${formatDateTime(n.ts)}"
         }
     }
 
@@ -309,7 +309,7 @@ class BrowserActivity : BaseActivity() {
 
         fun bind(n: Node) {
             captionName.text = n.name
-            captionDate.text = formatDateTime(n.ts)
+            captionDate.text = "${formatSize(Repo.folderSize(n))} • ${formatDateTime(n.ts)}"
             val kind = if (n.isFolder) null else kindOf(n.name)
             if (applyThumb(n, thumb)) {
                 badge.visibility = View.GONE

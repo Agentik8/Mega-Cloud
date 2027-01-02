@@ -192,6 +192,7 @@ object Repo {
             active = a
             all = emptyMap()
             kids = emptyMap()
+            sizeMemo.clear()
         }
         wipeCache(ctx)
     }
@@ -201,6 +202,7 @@ object Repo {
             active = null
             all = emptyMap()
             kids = emptyMap()
+            sizeMemo.clear()
         }
         wipeCache(ctx)
     }
@@ -304,11 +306,33 @@ object Repo {
         synchronized(this) {
             if (active !== acc) throw CancellationException("Аккаунт сменён")
             all = list.associateBy { it.handle }
+            sizeMemo.clear()
             kids = list.groupBy { it.parent }
         }
     }
 
     /** Содержимое папки без сортировки; в корне дополнительно показывается корзина. Порядок задаёт экран. */
+    private val sizeMemo = HashMap<String, Long>()
+
+    /** Вес папки: сумма размеров файлов внутри (текущие версии, без прежних). */
+    @Synchronized
+    fun folderSize(n: Node): Long {
+        if (!n.isFolder) return n.size
+        sizeMemo[n.handle]?.let { return it }
+        var sum = 0L
+        val stack = ArrayDeque<Node>()
+        stack.add(n)
+        var guard = 0
+        while (stack.isNotEmpty() && guard++ < 200_000) {
+            val cur = stack.removeLast()
+            for (c in kids[cur.handle] ?: emptyList()) {
+                if (c.type == 0) sum += c.size else stack.add(c)
+            }
+        }
+        sizeMemo[n.handle] = sum
+        return sum
+    }
+
     fun children(n: Node): List<Node> {
         val list = kids[n.handle] ?: emptyList()
         return if (n.type == 2) list + listOfNotNull(trash) else list

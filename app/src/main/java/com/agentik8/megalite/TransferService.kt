@@ -48,6 +48,10 @@ object TransferQueue {
     @Volatile
     var finishedCount = 0
     @Volatile
+    var progDone = 0L
+    @Volatile
+    var progTotal = 0L
+    @Volatile
     var current: XferTask? = null
     @Volatile
     var currentJob: Job? = null
@@ -196,6 +200,8 @@ class TransferService : Service() {
     }
 
     private fun onProgress(t: XferTask, done: Long, total: Long) {
+        TransferQueue.progDone = done
+        TransferQueue.progTotal = total
         val now = SystemClock.elapsedRealtime()
         if (now - lastNotify < 500 && done < total) return
         lastNotify = now
@@ -226,6 +232,8 @@ class TransferService : Service() {
             val notes = ArrayList<String>()
             while (true) {
                 val t = TransferQueue.nextOrStop() ?: break
+                TransferQueue.progDone = 0
+                TransferQueue.progTotal = 0
                 val job = launch(Dispatchers.IO) {
                     val me = coroutineContext[Job]!!
                     try {

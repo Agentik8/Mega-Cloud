@@ -100,6 +100,9 @@ class ShareActivity : BaseActivity() {
             setOnClickListener { finish() }
         })
         setContentView(ScrollView(this).apply { addView(col) })
+        // разрешение на уведомления спрашиваем сразу: если спросить перед закрытием экрана, окно запроса пропадёт
+        // и ход передачи с кнопкой «Отмена» в шторке не появится
+        askNotificationPermission()
         renderLabels()
         loadTree()
     }
@@ -162,6 +165,78 @@ class ShareActivity : BaseActivity() {
     private fun startUpload() {
         val t = target ?: return
         Diag.log("приём: файлов ${uris.size}")
-        uploadFiles(acc, uris, t) { finish() }
+        uploadFiles(acc, uris, t) { showProgress() }
+    }
+
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private var summaryListener: ((String) -> Unit)? = null
+
+    /**
+     * После постановки в очередь остаёмся на экране с ходом передачи и кнопкой «Отменить»:
+     * не всем видна шторка, а без уведомлений (запрещённых в настройках) отмены не было бы вовсе.
+     */
+    private fun showProgress() {
+        if (isFinishing || isDestroyed) return
+        if (!TransferQueue.isBusy()) {
+            finish()
+            return
+        }
+        val title = TextView(this).apply { textSize = 20f }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+        val info = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(16))
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            addView(title)
+            addView(bar)
+            addView(info)
+            addView(Button(this@ShareActivity).apply {
+                text = "Отменить загрузку"
+                setOnClickListener {
+                    TransferQueue.cancelAll()
+                    toast("Отмена…")
+                }
+            })
+            addView(Button(this@ShareActivity).apply {
+                text = "Закрыть (загрузка продолжится в фоне)"
+                setOnClickListener { finish() }
+            })
+        }
+        setContentView(ScrollView(this).apply { addView(col) })
+        val l: (String) -> Unit = { msg ->
+            toast(msg)
+            finish()
+        }
+        summaryListener = l
+        TransferQueue.listeners.add(l)
+        val tick = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                val cur = TransferQueue.current
+                title.text = if (cur != null) "Загрузка: " + cur.title else "Подготовка…"
+                val total = TransferQueue.progTotal
+                val done = TransferQueue.progDone
+                bar.progress = if (total > 0) (done * 1000 / total).toInt().coerceIn(0, 1000) else 0
+                bar.isIndeterminate = total <= 0
+                val waiting = TransferQueue.pending()
+                info.text = (if (total > 0) "${formatSize(done)} из ${formatSize(total)}" else "") +
+                    (if (waiting > 0) "\nВ очереди: $waiting" else "")
+                if (!TransferQueue.isBusy()) {
+                    finish()
+                    return
+                }
+                ticker.postDelayed(this, 400)
+            }
+        }
+        ticker.post(tick)
+    }
+
+    override fun onDestroy() {
+        summaryListener?.let { TransferQueue.listeners.remove(it) }
+        ticker.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 }
